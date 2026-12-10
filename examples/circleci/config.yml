@@ -1,0 +1,45 @@
+# CircleCI: block deploys of high-risk changes that lack a YubiKey-backed review.
+#
+# The signature lives in the merge commit, so the gate runs on the protected
+# branch *after* merge and *before* the deploy job. Trust config is read from
+# the merge's first parent (default --config-source git), so a PR cannot add
+# its own key.
+version: 2.1
+
+jobs:
+  yubikey-pr-gate:
+    docker:
+      - image: cimg/python:3.12
+    steps:
+      - checkout
+      - run:
+          name: Fetch full history for merge-tree checks
+          command: git fetch --unshallow 2>/dev/null || true
+      - run:
+          name: Install verifier (pure Python, no dependencies)
+          # Pin to a tag or commit SHA you have reviewed.
+          command: pip install --quiet "git+https://github.com/aurelijusb/youbikey-pr-gate@main"
+      - run:
+          name: Verify hardware review signatures
+          command: |
+            # Range = commits new since the last successful deploy. Store that SHA
+            # somewhere you trust (deploy tag, SSM parameter, ...). Here: deploy tag.
+            BASE=$(git rev-parse --verify -q refs/tags/deployed/production || git rev-list --max-parents=0 HEAD | tail -1)
+            yubikey-pr-gate gate "$BASE..$CIRCLE_SHA1"
+
+  deploy:
+    docker:
+      - image: cimg/base:stable
+    steps:
+      - checkout
+      - run: echo "deploying $CIRCLE_SHA1"   # your deploy here
+      # - run: git tag -f deployed/production && git push -f origin deployed/production
+
+workflows:
+  release:
+    jobs:
+      - yubikey-pr-gate:
+          filters: { branches: { only: main } }
+      - deploy:
+          requires: [yubikey-pr-gate]
+          filters: { branches: { only: main } }

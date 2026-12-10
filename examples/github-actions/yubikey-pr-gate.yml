@@ -1,0 +1,32 @@
+# GitHub Actions: copy to .github/workflows/ of the protected repository.
+# Make the deploy job `needs: yubikey-pr-gate`.
+name: yubikey-pr-gate
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  yubikey-pr-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # Pin to a reviewed tag / commit SHA.
+      - run: pip install --quiet "git+https://github.com/aurelijusb/youbikey-pr-gate@main"
+      - name: Verify hardware review signatures for this push
+        env:
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+        run: |
+          if [ "$BEFORE" = "0000000000000000000000000000000000000000" ]; then
+            yubikey-pr-gate verify-commit "$AFTER"
+          else
+            yubikey-pr-gate gate "$BEFORE..$AFTER"
+          fi

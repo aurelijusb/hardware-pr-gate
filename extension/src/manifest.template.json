@@ -1,0 +1,17 @@
+{
+  "manifest_version": 3,
+  "name": "__NAME__",
+  "description": "Sign GitHub pull request approvals with a YubiKey (WebAuthn) and append them to the merge commit message.",
+  "version": "__VERSION__",
+  "minimum_chrome_version": "116",
+  "permissions": ["storage", "tabs", "clipboardWrite"],
+  "host_permissions": "__HOST_PERMISSIONS__",
+  "background": { "service_worker": "background.js", "type": "module" },
+  "action": { "default_title": "YubiKey PR Gate", "default_popup": "options.html" },
+  "options_page": "options.html",
+  "content_scripts": [
+    { "matches": "__GITHUB_MATCHES__", "js": ["content-github.js"], "run_at": "document_idle" },
+    { "matches": "__REGISTER_MATCHES__", "js": ["content-register.js"], "run_at": "document_start" }
+  ],
+  "icons": { "128": "icon128.png" }
+}

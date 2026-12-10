@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>YubiKey PR Gate – register &amp; sign</title>
+<style>
+  :root { color-scheme: light dark; --ok: #1a7f37; --bad: #cf222e; --muted: #6e7781; }
+  body { font: 15px/1.5 system-ui, sans-serif; max-width: 46rem; margin: 2rem auto; padding: 0 1rem; }
+  h1 { font-size: 1.4rem; }
+  code, pre, textarea { font: 12.5px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  pre, textarea { width: 100%; box-sizing: border-box; white-space: pre-wrap; word-break: break-all;
+                  background: rgba(127,127,127,.12); border: 1px solid rgba(127,127,127,.35); border-radius: 6px; padding: .6rem; }
+  textarea { min-height: 9rem; }
+  button { font: inherit; padding: .5rem 1rem; border-radius: 6px; border: 1px solid rgba(127,127,127,.5); cursor: pointer; }
+  button.primary { background: #1f6feb; color: #fff; border-color: #1f6feb; }
+  label { display: block; margin: .6rem 0 .2rem; font-weight: 600; }
+  input[type=text] { font: inherit; width: 100%; box-sizing: border-box; padding: .4rem; }
+  table { border-collapse: collapse; width: 100%; }
+  td { padding: .25rem .5rem; border-bottom: 1px solid rgba(127,127,127,.25); vertical-align: top; word-break: break-all; }
+  td:first-child { font-weight: 600; white-space: nowrap; width: 1%; }
+  .status { margin: 1rem 0; padding: .6rem .8rem; border-radius: 6px; background: rgba(127,127,127,.12); }
+  .status.ok { border-left: 4px solid var(--ok); } .status.bad { border-left: 4px solid var(--bad); }
+  .muted { color: var(--muted); font-size: .9em; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<h1>🔑 YubiKey PR Gate</h1>
+<p class="muted">Hardware-backed human approvals for pull requests. Signatures are created by your security key
+  (physical touch required) and stored as <code>Review-Signature</code> trailers in the merge commit message.
+  This page never sees a private key; it only talks to the authenticator through WebAuthn.</p>
+
+<div id="status" class="status" hidden></div>
+
+<!-- ======================= Register ======================= -->
+<section id="register">
+  <h2>Register a security key</h2>
+  <label for="reviewer">Reviewer name (e.g. your GitHub login)</label>
+  <input id="reviewer" type="text" autocomplete="username" placeholder="octocat">
+  <p><button id="btn-register" class="primary">Register YubiKey (touch required)</button></p>
+  <div id="register-result" hidden>
+    <p>Add this entry to <code>.yubikey-pr-gate/trusted-keys.json</code> in every repository that should
+      accept your approvals (via a reviewed PR, of course):</p>
+    <pre id="trusted-entry"></pre>
+    <p><button id="btn-copy-entry">Copy</button> <button id="btn-download-entry">Download JSON</button></p>
+    <p class="muted" id="ext-registered" hidden>✔ Stored in the browser extension.</p>
+  </div>
+</section>
+
+<!-- ======================= Sign ======================= -->
+<section id="sign" hidden>
+  <h2>Approve pull request</h2>
+  <p>You are about to sign the following approval with your security key:</p>
+  <table id="sign-table"></table>
+  <div id="head-input" hidden>
+    <label for="head-sha">Head commit SHA (full 40 hex chars, from the PR's “Commits” tab)</label>
+    <input id="head-sha" type="text" pattern="[0-9a-f]{40}" spellcheck="false">
+  </div>
+  <p><button id="btn-sign" class="primary">Approve &amp; sign (touch your key)</button>
+     <button id="btn-cancel">Cancel</button></p>
+  <div id="sign-result" hidden>
+    <p>Paste into the “Merge pull request” commit message (the extension does this automatically):</p>
+    <textarea id="trailers" readonly></textarea>
+    <p><button id="btn-copy-trailers">Copy</button></p>
+  </div>
+</section>
+
+<details class="muted" style="margin-top:2rem">
+  <summary>How does it work?</summary>
+  <ol>
+    <li><b>Register</b> creates a WebAuthn credential (ES256 / P-256) bound to <code id="rp"></code>.
+      The public key is exported as a JWK; its RFC 7638 thumbprint is the key id (<code>kid</code>).</li>
+    <li><b>Sign</b> builds a JWS-like header + payload (repo, PR, head SHA, time) and uses
+      <code>SHA-256(header.payload)</code> as the WebAuthn challenge. The authenticator signs
+      <code>authenticatorData ‖ SHA-256(clientDataJSON)</code> with the user-presence flag set.</li>
+    <li><b>Verify</b>: CI / Lambda runs <code>yubikey-pr-gate</code> which checks signature, origin,
+      RP ID, touch flag, trusted key list and that the signed head SHA is the merge's second parent.</li>
+  </ol>
+  <p>Source &amp; verifier: <a href="https://github.com/aurelijusb/youbikey-pr-gate">github.com/aurelijusb/youbikey-pr-gate</a></p>
+</details>
+
+<script>
+"use strict";
+(() => {
+  const VERSION = 1;
+  const TYP = "review+webauthn";
+  const enc = new TextEncoder();
+  const $ = (id) => document.getElementById(id);
+  const rpId = location.hostname;
+  $("rp").textContent = rpId;
+
+  // ---------- helpers ----------
+  const b64u = (buf) => {
+    const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+    let s = ""; for (const b of bytes) s += String.fromCharCode(b);
+    return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  };
+  const unb64u = (s) => {
+    const bin = atob(s.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - s.length % 4) % 4));
+    return Uint8Array.from(bin, (c) => c.charCodeAt(0));
+  };
+  const sha256 = async (data) => new Uint8Array(await crypto.subtle.digest("SHA-256", data));
+  const concat = (...arrs) => { const out = new Uint8Array(arrs.reduce((n, a) => n + a.length, 0)); let o = 0; for (const a of arrs) { out.set(a, o); o += a.length; } return out; };
+
+  async function thumbprint(jwk) {
+    const canon = JSON.stringify({ crv: jwk.crv, kty: jwk.kty, x: jwk.x, y: jwk.y });
+    return b64u(await sha256(enc.encode(canon)));
+  }
+
+  // DER Ecdsa-Sig-Value -> raw r||s (64 bytes) for WebCrypto verification
+  function derToRaw(der) {
+    let i = 2; if (der[1] & 0x80) i += der[1] & 0x7f;
+    const read = () => { if (der[i++] !== 2) throw new Error("bad DER"); const len = der[i++]; let v = der.slice(i, i + len); i += len;
+      while (v.length > 32 && v[0] === 0) v = v.slice(1); const out = new Uint8Array(32); out.set(v, 32 - v.length); return out; };
+    return concat(read(), read());
+  }
+
+  function status(msg, kind) {
+    const el = $("status"); el.hidden = false; el.className = "status " + (kind || ""); el.textContent = msg;
+  }
+
+  // Results go to the extension's content script on *this* window only.
+  // (Never to window.opener: an attacker page could have opened us.)
+  function toExtension(type, data) { window.postMessage({ source: "ypg-page", v: VERSION, type, data }, location.origin); }
+
+  function download(name, text) {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+    a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+
+  // ---------- register ----------
+  const params = new URLSearchParams(location.search);
+  if (params.get("reviewer")) $("reviewer").value = params.get("reviewer");
+  const uvParam = ["required", "preferred", "discouraged"].includes(params.get("uv")) ? params.get("uv") : "discouraged";
+
+  $("btn-register").onclick = async () => {
+    const reviewer = $("reviewer").value.trim();
+    if (!/^[A-Za-z0-9._@-]{1,64}$/.test(reviewer)) { status("Enter a reviewer name (letters, digits, . _ @ -).", "bad"); return; }
+    try {
+      status("Touch your security key…");
+      const cred = await navigator.credentials.create({ publicKey: {
+        rp: { id: rpId, name: "YubiKey PR Gate" },
+        user: { id: crypto.getRandomValues(new Uint8Array(16)), name: reviewer, displayName: reviewer },
+        challenge: crypto.getRandomValues(new Uint8Array(32)),
+        pubKeyCredParams: [{ type: "public-key", alg: -7 }], // ES256 only
+        authenticatorSelection: { authenticatorAttachment: "cross-platform", residentKey: "discouraged", userVerification: uvParam },
+        hints: ["security-key"],
+        attestation: "none",
+        timeout: 120000,
+      }});
+      const spki = cred.response.getPublicKey();
+      if (!spki || cred.response.getPublicKeyAlgorithm() !== -7) throw new Error("authenticator did not return an ES256 key");
+      const key = await crypto.subtle.importKey("spki", spki, { name: "ECDSA", namedCurve: "P-256" }, true, ["verify"]);
+      const full = await crypto.subtle.exportKey("jwk", key);
+      const jwk = { crv: full.crv, kty: full.kty, x: full.x, y: full.y };
+      const kid = await thumbprint(jwk);
+      const entry = {
+        reviewer, kid, jwk, rp_id: rpId, origins: [location.origin],
+        credential_id: b64u(cred.rawId), added: new Date().toISOString().slice(0, 10),
+      };
+      const text = JSON.stringify(entry, null, 2);
+      $("trusted-entry").textContent = text;
+      $("register-result").hidden = false;
+      $("btn-copy-entry").onclick = () => navigator.clipboard.writeText(text);
+      $("btn-download-entry").onclick = () => download(`yubikey-${reviewer}-${kid.slice(0, 8)}.json`, text);
+      toExtension("registered", entry);
+      status(`Registered key ${kid} for ${reviewer}.`, "ok");
+    } catch (e) { status("Registration failed: " + e.message, "bad"); }
+  };
+
+  window.addEventListener("message", (ev) => {
+    if (ev.source !== window || ev.origin !== location.origin || ev.data?.source !== "ypg-ext") return;
+    if (ev.data.type === "registered-ack") $("ext-registered").hidden = false;
+  });
+
+  // ---------- sign ----------
+  const m = location.hash.match(/^#sign=([A-Za-z0-9_-]+)$/);
+  if (!m) return;
+  let req;
+  try { req = JSON.parse(new TextDecoder().decode(unb64u(m[1]))); } catch { status("Malformed signing request.", "bad"); return; }
+  $("register").hidden = true; $("sign").hidden = false;
+
+  const SHA = /^[0-9a-f]{40}$/;
+  const fields = {
+    Repository: req.repo, "Pull request": "#" + req.pr, "Head SHA": req.head_sha || "(enter below)",
+    Reviewer: req.reviewer, "Key id": req.kid, Audience: req.aud, "PR URL": `https://github.com/${req.repo}/pull/${req.pr}`,
+  };
+  for (const [k, v] of Object.entries(fields)) {
+    const tr = $("sign-table").insertRow(); tr.insertCell().textContent = k; tr.insertCell().textContent = String(v ?? "");
+  }
+  const validReq = /^[\w.-]+\/[\w.-]+$/.test(req.repo || "") && Number.isInteger(req.pr) && req.pr > 0 &&
+                   typeof req.kid === "string" && typeof req.credential_id === "string" && typeof req.aud === "string";
+  if (!validReq) { status("Signing request is incomplete.", "bad"); $("btn-sign").disabled = true; return; }
+  if (!SHA.test(req.head_sha || "")) $("head-input").hidden = false;
+
+  $("btn-cancel").onclick = () => { toExtension("signed", { id: req.id, error: "cancelled" }); window.close(); };
+
+  $("btn-sign").onclick = async () => {
+    const head = SHA.test(req.head_sha || "") ? req.head_sha : $("head-sha").value.trim().toLowerCase();
+    if (!SHA.test(head)) { status("Enter the full 40-character head commit SHA.", "bad"); return; }
+    const header = { alg: "ES256", typ: TYP, kid: req.kid };
+    const payload = {
+      iss: location.origin, sub: req.reviewer, aud: req.aud, iat: Math.floor(Date.now() / 1000),
+      decision: "approve", repo: req.repo, pr: req.pr, head_sha: head,
+    };
+    const signingInput = b64u(enc.encode(JSON.stringify(header))) + "." + b64u(enc.encode(JSON.stringify(payload)));
+    try {
+      status("Touch your security key to approve…");
+      const a = await navigator.credentials.get({ publicKey: {
+        rpId, challenge: await sha256(enc.encode(signingInput)),
+        allowCredentials: [{ type: "public-key", id: unb64u(req.credential_id) }],
+        userVerification: ["required", "preferred", "discouraged"].includes(req.uv) ? req.uv : "discouraged",
+        hints: ["security-key"], timeout: 120000,
+      }});
+      const ad = new Uint8Array(a.response.authenticatorData);
+      const cdj = new Uint8Array(a.response.clientDataJSON);
+      const sig = new Uint8Array(a.response.signature);
+      const token = [signingInput, b64u(ad), b64u(cdj), b64u(sig)].join(".");
+
+      // Local sanity check against the registered public key.
+      if (req.jwk) {
+        const key = await crypto.subtle.importKey("jwk", { ...req.jwk, ext: true }, { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
+        const ok = await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, key, derToRaw(sig), concat(ad, await sha256(cdj)));
+        if (!ok) throw new Error("signature did not verify against the registered key (wrong key touched?)");
+      }
+      const pub = req.jwk ? `Review-Public-Key: ${JSON.stringify({ ...req.jwk, kid: req.kid })}\n` : "";
+      const trailers = `${pub}Review-Signature: ${token}`;
+      $("trailers").value = trailers; $("sign-result").hidden = false;
+      $("btn-copy-trailers").onclick = () => navigator.clipboard.writeText(trailers);
+      toExtension("signed", { id: req.id, trailers, payload });
+      status(`Signed approval for ${req.repo}#${req.pr} @ ${head.slice(0, 12)}.`, "ok");
+    } catch (e) { status("Signing failed: " + e.message, "bad"); }
+  };
+})();
+</script>
+</body>
+</html>

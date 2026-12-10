@@ -1,0 +1,8 @@
+{
+  "name": "YubiKey PR Gate (aurelijus.banelis.lt)",
+  "registerUrl": "https://aurelijus.banelis.lt/tools/yubikey-pr-register/",
+  "audience": "yubikey-pr-gate",
+  "userVerification": "discouraged",
+  "githubOrigins": ["https://github.com"],
+  "githubApi": "https://api.github.com"
+}
