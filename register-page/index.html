@@ -23,6 +23,7 @@
   .status { margin: 1rem 0; padding: .6rem .8rem; border-radius: 6px; background: rgba(127,127,127,.12); }
   .status.ok { border-left: 4px solid var(--ok); } .status.bad { border-left: 4px solid var(--bad); }
   .muted { color: var(--muted); font-size: .9em; }
+  .how { margin-top: 2rem; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -67,7 +68,7 @@
   </div>
 </section>
 
-<details class="muted" style="margin-top:2rem">
+<details class="muted how">
   <summary>How does it work?</summary>
   <ol>
     <li><b>Register</b> creates a WebAuthn credential (ES256 / P-256) bound to <code id="rp"></code>.

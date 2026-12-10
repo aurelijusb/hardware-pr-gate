@@ -55,7 +55,7 @@ instead of calling WebAuthn itself.
 | Path | What |
 | --- | --- |
 | `verifier/yubikey_pr_gate/` | Python ≥ 3.10 verifier + CLI. **No dependencies** (pure-Python P-256). |
-| `register-page/index.html` | Static register/sign page (single file). Host it on your HTTPS origin. |
+| `register-page/index.html` | Static register/sign page (single file). Host it on your HTTPS origin; `print-csp.py` prints its security headers. |
 | `extension/` | Chrome MV3 extension sources + `build.py` that bakes in a deployment config. |
 | `config/aurelijus.banelis.lt.json` | Example deployment config. |
 | `examples/` | Repo config, CircleCI, GitHub Actions, AWS Lambda, runnable `demo.sh`. |
@@ -94,6 +94,11 @@ config with your `registerUrl`, and build:
   "githubApi": "https://api.github.com"
 }
 ```
+
+Serve the page with the headers printed by
+`python3 register-page/print-csp.py --netlify '/your/path/*'`. The CSP pins the
+inline script and style by hash, and `frame-ancestors 'none'` stops other sites
+from framing the sign page to trick a reviewer into touching the key.
 
 `userVerification: "required"` additionally asks for the YubiKey PIN. Pair it with
 `"require_user_verification": true` in the policy.

@@ -110,9 +110,21 @@ class Cdp:
 
 
 def serve(directory: Path) -> tuple[http.server.ThreadingHTTPServer, int]:
+    sys.path.insert(0, str(ROOT / "register-page"))
+    import importlib
+
+    security_headers = importlib.import_module("print-csp").headers()
+
     class Quiet(http.server.SimpleHTTPRequestHandler):
         def log_message(self, *a):  # noqa: D401 - silence access log
             pass
+
+        def end_headers(self):
+            # Serve HTML with the production CSP so hash drift breaks the test.
+            if self.path.split("?")[0].split("#")[0].endswith(("/", ".html")):
+                for k, v in security_headers.items():
+                    self.send_header(k, v)
+            super().end_headers()
 
     handler = functools.partial(Quiet, directory=str(directory))
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
