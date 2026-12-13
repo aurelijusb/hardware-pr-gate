@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>YubiKey PR Gate</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 13px/1.45 system-ui, sans-serif; min-width: 380px; max-width: 640px; margin: 12px; }
+  h1 { font-size: 15px; margin: 0 0 8px; } h2 { font-size: 13px; margin: 14px 0 4px; }
+  pre { font: 11px/1.4 ui-monospace, monospace; white-space: pre-wrap; word-break: break-all;
+        background: rgba(127,127,127,.12); padding: 6px; border-radius: 4px; max-height: 220px; overflow: auto; }
+  button { font: inherit; padding: 4px 10px; margin: 2px 4px 2px 0; cursor: pointer; }
+  input { font: inherit; width: 100%; box-sizing: border-box; padding: 3px; }
+  .muted { color: #6e7781; } .key { border: 1px solid rgba(127,127,127,.35); border-radius: 6px; padding: 6px; margin: 6px 0; }
+</style>
+</head>
+<body>
+  <h1>🔑 YubiKey PR Gate</h1>
+  <div class="muted">Register page: <a id="register-url" target="_blank"></a></div>
+
+  <h2>Registered keys</h2>
+  <div id="keys"><span class="muted">none</span></div>
+  <button id="btn-register">Register a YubiKey…</button>
+  <button id="btn-export">Export trusted-keys.json</button>
+
+  <h2>GitHub token (optional)</h2>
+  <div class="muted">Used only to read the PR head SHA from the REST API for private repos
+    (fine-grained, “Pull requests: read”). Public repos work without it.</div>
+  <input id="token" type="password" placeholder="github_pat_…" autocomplete="off">
+  <button id="btn-save-token">Save</button>
+
+  <h2>Configuration</h2>
+  <pre id="config"></pre>
+  <script src="options.js" type="module"></script>
+</body>
+</html>

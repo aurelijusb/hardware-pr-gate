@@ -1,0 +1,24 @@
+name: test
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ["3.10", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: pip install cryptography   # only for the cross-check test
+      - run: python -m unittest discover -s tests -v
+      - run: ./examples/demo.sh
+      - run: python extension/build.py config/aurelijus.banelis.lt.json
+      - name: Browser end-to-end (virtual authenticator)
+        if: matrix.python == '3.12'
+        run: |
+          python tests/e2e_browser.py --chrome "$(which google-chrome || which chromium)"
+          python tests/e2e_extension.py --chrome "$(which google-chrome || which chromium)"

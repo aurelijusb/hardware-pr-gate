@@ -1,0 +1,20 @@
+{
+  "comment": "Copy .yubikey-pr-gate/ into the repository you want to protect.",
+  "audience": "yubikey-pr-gate",
+  "repository": "aurelijusb/example-service",
+  "min_signatures": 1,
+  "require_user_verification": false,
+  "max_age_seconds": 1209600,
+  "clock_skew_seconds": 300,
+  "binding": "merge-parent",
+  "verify_merge_tree": true,
+  "protected_paths": [
+    ".yubikey-pr-gate/**",
+    ".circleci/**",
+    ".github/workflows/**",
+    "infra/**",
+    "**/*.tf",
+    "**/Dockerfile",
+    "**/iam*.json"
+  ]
+}
