@@ -41,9 +41,9 @@ pr 1 src/app.py no          # unprotected path: no signature needed
 pr 2 infra/main.tf yes      # protected + signed by trusted YubiKey
 echo; echo "### Merge commit message of PR #2"; git log -1 --format=%B | cut -c1-110
 echo "### gate $BASE..main (expect PASS)"
-python3 -m yubikey_pr_gate gate "$BASE..main"
+python3 -m yubikey_pr_gate --repo demo/service gate "$BASE..main"
 
 pr 3 infra/prod.tf no       # protected but unsigned
 echo; echo "### gate after an unsigned infra change (expect FAIL)"
-if python3 -m yubikey_pr_gate gate "$BASE..main"; then echo "unexpected pass"; exit 1; fi
+if python3 -m yubikey_pr_gate --repo demo/service gate "$BASE..main"; then echo "unexpected pass"; exit 1; fi
 echo; echo "demo OK"
