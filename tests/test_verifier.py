@@ -238,8 +238,8 @@ class GitTests(unittest.TestCase):
             with open(os.devnull, "w") as dn:
                 old, sys.stdout = sys.stdout, dn
                 try:
-                    rc_fail = cli_main(["--config-source", "file", "--keys", str(keys_file), "--policy", str(pol_file), "gate", f"{self.base}..HEAD"])
-                    rc_ok = cli_main(["--config-source", "file", "--keys", str(keys_file), "--policy", str(pol_file), "gate", f"{self.base}..HEAD~1"])
+                    rc_fail = cli_main(["--repo", REPO, "--config-source", "file", "--keys", str(keys_file), "--policy", str(pol_file), "gate", f"{self.base}..HEAD"])
+                    rc_ok = cli_main(["--repo", REPO, "--config-source", "file", "--keys", str(keys_file), "--policy", str(pol_file), "gate", f"{self.base}..HEAD~1"])
                 finally:
                     sys.stdout = old
         finally:
