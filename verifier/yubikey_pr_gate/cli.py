@@ -19,7 +19,7 @@ from .core import (
     load_trusted_keys,
     verify_message,
 )
-from .gitgate import gate_range, git_config_loader, verify_commit
+from .gitgate import adoption_range, gate_range, git_config_loader, verify_commit
 
 
 def _load_json(path: str) -> Any:
@@ -79,7 +79,15 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--force", action="store_true", help="verify even if no protected path changed")
 
     g = sub.add_parser("gate", help="verify all first-parent commits in BASE..HEAD")
-    g.add_argument("range")
+    g.add_argument("range", nargs="?", help="BASE..HEAD (omit with --since-adoption)")
+    g.add_argument(
+        "--since-adoption",
+        metavar="HEAD",
+        nargs="?",
+        const="HEAD",
+        help="verify every first-parent commit after the one that first added --keys "
+        "(the whole protected history; needs a full clone)",
+    )
 
     i = sub.add_parser("inspect", help="decode Review-* trailers without verifying")
     i.add_argument("file", nargs="?", default="-")
@@ -130,7 +138,18 @@ def main(argv: list[str] | None = None) -> int:
         )
         results = [r]
     else:
-        results = gate_range(args.range, keys, policy, repository=repo, config_loader=loader)
+        if args.since_adoption:
+            try:
+                rev_range = adoption_range(args.keys, args.since_adoption)
+            except GateError as exc:
+                print(f"configuration error: {exc}", file=sys.stderr)
+                return 2
+        elif args.range:
+            rev_range = args.range
+        else:
+            print("gate: give BASE..HEAD or --since-adoption", file=sys.stderr)
+            return 2
+        results = gate_range(rev_range, keys, policy, repository=repo, config_loader=loader)
 
     ok = all(r.ok for r in results)
     human = []

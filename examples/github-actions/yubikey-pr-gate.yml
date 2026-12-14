@@ -1,32 +1,39 @@
-# GitHub Actions: copy to .github/workflows/ of the protected repository.
-# Make the deploy job `needs: yubikey-pr-gate`.
+# GitHub Actions: add this job to the workflow that deploys, and make the
+# deploy job `needs: yubikey-pr-gate`.
+#
+# Adoption is two PRs:
+#   1. add .yubikey-pr-gate/ (trusted-keys.json + policy.json), merge it;
+#   2. add this job. That merge touches .github/** and must already carry a
+#      YubiKey signature: the gate verifies its own introduction.
+#
+# --since-adoption verifies every first-parent commit after the one that added
+# trusted-keys.json, so a failed unsigned commit cannot slip out on a later
+# deploy or a manual re-run.
 name: yubikey-pr-gate
 on:
   push:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
   yubikey-pr-gate:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-latest   # has python3 >= 3.10
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0
-      - uses: actions/setup-python@v5
+          fetch-depth: 0     # full history: adoption anchor + merge-tree checks
+      - name: Fetch verifier (pinned)
+        uses: actions/checkout@v4
         with:
-          python-version: "3.12"
-      # Pin to a reviewed tag / commit SHA.
-      - run: pip install --quiet "git+https://github.com/aurelijusb/youbikey-pr-gate@main"
-      - name: Verify hardware review signatures for this push
-        env:
-          BEFORE: ${{ github.event.before }}
-          AFTER: ${{ github.sha }}
-        run: |
-          if [ "$BEFORE" = "0000000000000000000000000000000000000000" ]; then
-            yubikey-pr-gate verify-commit "$AFTER"
-          else
-            yubikey-pr-gate gate "$BEFORE..$AFTER"
-          fi
+          repository: aurelijusb/youbikey-pr-gate
+          ref: main          # pin to a reviewed commit SHA
+          path: .yubikey-pr-gate-verifier
+          # While the verifier repo is private, set a read-only token secret.
+          # Once it is public, github.token is enough.
+          token: ${{ secrets.YPG_READ_TOKEN || github.token }}
+      - name: Verify hardware review signatures
+        run: PYTHONPATH=.yubikey-pr-gate-verifier/verifier python3 -m yubikey_pr_gate gate --since-adoption

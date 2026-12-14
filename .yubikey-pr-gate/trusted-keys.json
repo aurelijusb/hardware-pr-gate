@@ -1,0 +1,20 @@
+{
+  "keys": [
+    {
+      "reviewer": "aurelijusb",
+      "kid": "mEMFKCQw9kCzBxmdOUEva6Mr5qZyVzMUu9BYxe8TcRo",
+      "jwk": {
+        "crv": "P-256",
+        "kty": "EC",
+        "x": "5vi4OjA4GLfENBRai1AMIIytQB4vWHom0rU5en8JcyI",
+        "y": "5cOI8yUxw_OVyFLOXtOd3LfdQMu_O6DyfRb7MlNAnK8"
+      },
+      "rp_id": "aurelijus.banelis.lt",
+      "origins": [
+        "https://aurelijus.banelis.lt"
+      ],
+      "credential_id": "ETk0rtZPPuhrhMJKwIHSHAkL-stTMJRuhIcCgq3JRECgHMOtV9orD6sBT7at2UHpL9wZaLPAL3QDhI0GlT_v9w",
+      "added": "2026-12-14"
+    }
+  ]
+}

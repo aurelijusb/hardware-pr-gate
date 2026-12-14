@@ -37,7 +37,13 @@
 
 <!-- ======================= Register ======================= -->
 <section id="register">
-  <h2>Register a security key</h2>
+  <h2>1. Install the Chrome extension</h2>
+  <p><a href="yubikey-pr-gate-chrome.zip" download>Download the extension (.zip)</a>, unzip it, open
+    <code>chrome://extensions</code>, enable <b>Developer mode</b> and choose <b>Load unpacked</b> on the
+    unzipped folder. It is built for this page, so signatures are bound to <code id="rp-ext"></code>.</p>
+  <p class="muted">Download the extension from this page only, and only if you trust the site that serves it.
+    It can read GitHub pull request pages to add the signing button.</p>
+  <h2>2. Register a security key</h2>
   <label for="reviewer">Reviewer name (e.g. your GitHub login)</label>
   <input id="reviewer" type="text" autocomplete="username" placeholder="octocat">
   <p><button id="btn-register" class="primary">Register YubiKey (touch required)</button></p>
@@ -91,6 +97,7 @@
   const $ = (id) => document.getElementById(id);
   const rpId = location.hostname;
   $("rp").textContent = rpId;
+  $("rp-ext").textContent = rpId;
 
   // ---------- helpers ----------
   const b64u = (buf) => {

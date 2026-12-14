@@ -22,7 +22,7 @@ from yubikey_pr_gate.core import (  # noqa: E402
     matches_any,
     verify_message,
 )
-from yubikey_pr_gate.gitgate import gate_range, git_config_loader, verify_commit  # noqa: E402
+from yubikey_pr_gate.gitgate import adoption_range, gate_range, git_config_loader, verify_commit  # noqa: E402
 
 REPO = "aurelijusb/demo"
 SHA = "b0b92c0551e6c45244adef2d17ded952746f087c"
@@ -276,6 +276,21 @@ class GitTests(unittest.TestCase):
         self.git("merge", "--no-ff", "-q", head, "-m", "Merge pull request #9\n\n" + ALICE.trailers(REPO, 9, head))
         r = verify_commit("HEAD", None, None, cwd=self.dir, config_loader=loader)
         self.assertTrue(r.ok, r.errors)
+
+        # --since-adoption gates everything after the bootstrap commit.
+        rng = adoption_range(".yubikey-pr-gate/trusted-keys.json", cwd=self.dir)
+        self.assertEqual(rng, f"{base}..HEAD")
+        self.assertTrue(all(r.ok for r in gate_range(rng, None, None, cwd=self.dir, config_loader=loader)))
+
+        # Deleting the trust config needs a signature, and the anchor does not move.
+        self.git("rm", "-rq", ".yubikey-pr-gate")
+        self.git("commit", "-qm", "drop gate")
+        self.write("infra/later.tf", "x\n")
+        self.git("add", ".")
+        self.git("commit", "-qm", "later")
+        self.assertEqual(adoption_range(".yubikey-pr-gate/trusted-keys.json", cwd=self.dir), f"{base}..HEAD")
+        res = gate_range(f"{base}..HEAD", None, None, cwd=self.dir, config_loader=loader)
+        self.assertEqual([r.ok for r in res], [True, False, False])
 
         # Root commit / missing config is a hard failure, not a silent pass.
         r = verify_commit(self.base, None, None, cwd=self.dir, config_loader=loader, force=True)

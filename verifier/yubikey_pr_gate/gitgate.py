@@ -162,6 +162,21 @@ def _check_merge_tree(p1: str, p2: str, tree: str, cwd: str | None) -> list[str]
     return []
 
 
+def adoption_range(keys_path: str, head: str = "HEAD", cwd: str | None = None) -> str:
+    """``<adoption>..<head>``: everything after the commit that first added the trust config.
+
+    Gating the whole history since adoption (instead of "the last push") means a
+    failed, unsigned commit cannot slip through on a later deploy or a manual
+    re-run. Deleting the config later does not move the anchor.
+    """
+    shas = git(
+        "log", "--first-parent", "--diff-filter=A", "--format=%H", head, "--", keys_path, cwd=cwd
+    ).split()
+    if not shas:
+        raise GateError(f"{keys_path} was never added on the first-parent history of {head}")
+    return f"{shas[-1]}..{head}"
+
+
 def gate_range(
     rev_range: str,
     keys: dict[str, TrustedKey] | None,
