@@ -13,6 +13,7 @@ button the human would), and verifies the returned trailers.
 from __future__ import annotations
 
 import argparse
+import os
 import json
 import shutil
 import subprocess
@@ -99,7 +100,11 @@ def main() -> int:
     # CSP frame-ancestors that lets the side panel frame the page) is known.
     manifest_key = json.loads((ROOT / "config" / "aurelijus.banelis.lt.json").read_text())["manifestKey"]
     ext_origin = f"chrome-extension://{ext_build.extension_id(manifest_key)}"
-    srv, port = eb.serve(site, frame_ancestors=[ext_origin])
+    # YPG_PANEL_BLOCKED=1: serve the page with frame-ancestors 'none' (like a
+    # site that hasn't allowed the extension yet): the side panel must fall
+    # back to a popup window.
+    blocked = os.environ.get("YPG_PANEL_BLOCKED") == "1"
+    srv, port = eb.serve(site, frame_ancestors=None if blocked else [ext_origin])
     origin = f"http://localhost:{port}"
     register_url = f"{origin}/tools/"
     cfg_path = work / "cfg.json"
@@ -218,9 +223,19 @@ def main() -> int:
         attach(cdp, panel)
         aid = add_authenticator()
         cdp.call("WebAuthn.addCredential", {"authenticatorId": aid, "credential": cred})
-        frame = find_target(cdp, lambda t: t["type"] == "iframe" and "#sign=" in t["url"])
-        attach(cdp, frame["targetId"])
-        cdp.wait_for("document.readyState === 'complete' && !document.getElementById('sign').hidden && document.body.classList.contains('embedded')")
+        if blocked:
+            popup = find_target(cdp, lambda t: t["type"] == "page" and "#sign=" in t["url"]
+                                and t["targetId"] not in {d["targetId"] for d in done_tabs}, timeout=15)
+            done_tabs.append(popup)
+            attach(cdp, popup["targetId"])
+            aid = add_authenticator()
+            cdp.call("WebAuthn.addCredential", {"authenticatorId": aid, "credential": cred})
+            cdp.wait_for("document.readyState === 'complete' && !document.getElementById('sign').hidden && !document.body.classList.contains('embedded')")
+            print("side panel blocked by CSP -> fell back to popup window")
+        else:
+            frame = find_target(cdp, lambda t: t["type"] == "iframe" and "#sign=" in t["url"])
+            attach(cdp, frame["targetId"])
+            cdp.wait_for("document.readyState === 'complete' && !document.getElementById('sign').hidden && document.body.classList.contains('embedded')")
         cdp.eval("document.getElementById('btn-sign').click()")
         attach(cdp, opts)
         res9 = cdp.wait_for("window.__res", timeout=20)
@@ -228,8 +243,12 @@ def main() -> int:
         m9 = f"Merge pull request #9\n\n{res9['trailers']}\n"
         strict = verify_message(m9, keys, Policy(), Expected(repository=REPO, head_sha=HEAD))
         allowed = verify_message(m9, keys, Policy(allowed_top_origins=[ext_origin]), Expected(repository=REPO, head_sha=HEAD))
-        print("side panel: rejected without allowed_top_origins:", not strict.ok, "| accepted with it:", allowed.ok)
-        ok &= (not strict.ok) and allowed.ok
+        if blocked:  # popup = top-level, not cross-origin: valid without allowed_top_origins
+            print("popup fallback signature valid:", strict.ok)
+            ok &= strict.ok
+        else:
+            print("side panel: rejected without allowed_top_origins:", not strict.ok, "| accepted with it:", allowed.ok)
+            ok &= (not strict.ok) and allowed.ok
 
         print("EXTENSION E2E PASSED" if ok else "EXTENSION E2E FAILED")
         return 0 if ok else 1

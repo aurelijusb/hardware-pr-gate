@@ -78,11 +78,24 @@ async function sign({ repo, pr, headSha, kid }, sender, via) {
   };
   const ghTab = sender.tab?.id;
   const usePanel = via === "panel" || (ghTab != null && (await (panelOpen.get(ghTab) || Promise.resolve(false))));
-  const entry = { panelTabId: usePanel ? ghTab : undefined };
+  const entry = { panelTabId: usePanel ? ghTab : undefined, request, sender };
   if (usePanel) {
     toPanel({ ...request, url: `${CONFIG.registerUrl}#sign=${b64u(JSON.stringify(request))}` });
   } else {
-    // Fallback: a compact popup window (no tabs/toolbar) at the right edge.
+    await openPopup(entry);
+  }
+  return await new Promise((resolve) => {
+    pending.set(request.id, { ...entry, resolve });
+    setTimeout(() => {
+      if (pending.delete(request.id)) resolve({ error: "Timed out waiting for the security key." });
+    }, 5 * 60 * 1000);
+  });
+}
+
+// Compact popup window (no tabs/toolbar) at the right edge of the PR window.
+async function openPopup(entry) {
+  const { request, sender } = entry;
+  {
     const url = `${CONFIG.registerUrl}#sign=${b64u(JSON.stringify(request))}`;
     try {
       const parent = sender.tab ? await chrome.windows.get(sender.tab.windowId) : null;
@@ -97,12 +110,6 @@ async function sign({ repo, pr, headSha, kid }, sender, via) {
       entry.tabId = (await chrome.tabs.create({ url })).id;
     }
   }
-  return await new Promise((resolve) => {
-    pending.set(request.id, { ...entry, resolve });
-    setTimeout(() => {
-      if (pending.delete(request.id)) resolve({ error: "Timed out waiting for the security key." });
-    }, 5 * 60 * 1000);
-  });
 }
 
 chrome.tabs.onRemoved.addListener((tabId) => {
@@ -134,6 +141,16 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         await chrome.tabs.create({ url: CONFIG.registerUrl });
         return { ok: true };
       // ---- from sidepanel.html ----
+      case "panel-fallback": {
+        if (!fromExtensionPage(sender)) return { error: "wrong sender" };
+        const p = pending.get(msg.id);
+        if (!p) return { error: "unknown request" };
+        const panelTab = p.panelTabId;
+        p.panelTabId = undefined;
+        await openPopup(p);
+        if (panelTab != null) closePanel(panelTab);
+        return { ok: true };
+      }
       case "panel-get-request": {
         if (!fromExtensionPage(sender)) return { error: "wrong sender" };
         const queued = panelQueue.shift();
