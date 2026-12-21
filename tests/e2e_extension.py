@@ -95,12 +95,17 @@ def main() -> int:
         f"<script>const DIALOG = {json.dumps(dialog)};"
         "document.getElementById('merge').onclick = () => { document.getElementById('root').innerHTML = DIALOG; };</script>"
     )
-    srv, port = eb.serve(site)
+    # Same fixed manifest key as production, so the extension id (and the
+    # CSP frame-ancestors that lets the side panel frame the page) is known.
+    manifest_key = json.loads((ROOT / "config" / "aurelijus.banelis.lt.json").read_text())["manifestKey"]
+    ext_origin = f"chrome-extension://{ext_build.extension_id(manifest_key)}"
+    srv, port = eb.serve(site, frame_ancestors=[ext_origin])
     origin = f"http://localhost:{port}"
     register_url = f"{origin}/tools/"
     cfg_path = work / "cfg.json"
     cfg_path.write_text(json.dumps({
         "registerUrl": register_url, "githubOrigins": [origin], "githubApi": f"{origin}/no-api",
+        "manifestKey": manifest_key,
     }))
     ext_dir = ext_build.build(ext_build.load_config(cfg_path), work / "dist", "0.0.1")
 
@@ -115,6 +120,7 @@ def main() -> int:
     try:
         ext_id = cdp.call("Extensions.loadUnpacked", {"path": str(ext_dir)}, session=False)["id"]
         print("extension loaded:", ext_id)
+        assert f"chrome-extension://{ext_id}" == ext_origin, (ext_id, ext_origin)
 
         # The virtual authenticator must exist on every page target that calls WebAuthn.
         def add_authenticator():
@@ -200,6 +206,30 @@ def main() -> int:
         count = cdp.eval(sig_count)
         print("signatures after re-open:", count)
         ok &= count == 1
+
+        # 4. Side panel: sidepanel.html frames the sign page (cross-origin
+        # WebAuthn). Headless Chrome has no side panel UI, so open the panel
+        # page as a tab; the request is routed to it with via:"panel".
+        attach(cdp, opts)
+        cdp.eval(
+            "window.__res = null; chrome.runtime.sendMessage({type:'sign', via:'panel', repo:%r, pr:9, headSha:%r})"
+            ".then(r => window.__res = r)" % (REPO, HEAD), await_promise=False)
+        panel = cdp.call("Target.createTarget", {"url": f"chrome-extension://{ext_id}/sidepanel.html"}, session=False)["targetId"]
+        attach(cdp, panel)
+        aid = add_authenticator()
+        cdp.call("WebAuthn.addCredential", {"authenticatorId": aid, "credential": cred})
+        frame = find_target(cdp, lambda t: t["type"] == "iframe" and "#sign=" in t["url"])
+        attach(cdp, frame["targetId"])
+        cdp.wait_for("document.readyState === 'complete' && !document.getElementById('sign').hidden && document.body.classList.contains('embedded')")
+        cdp.eval("document.getElementById('btn-sign').click()")
+        attach(cdp, opts)
+        res9 = cdp.wait_for("window.__res", timeout=20)
+        assert "trailers" in res9, res9
+        m9 = f"Merge pull request #9\n\n{res9['trailers']}\n"
+        strict = verify_message(m9, keys, Policy(), Expected(repository=REPO, head_sha=HEAD))
+        allowed = verify_message(m9, keys, Policy(allowed_top_origins=[ext_origin]), Expected(repository=REPO, head_sha=HEAD))
+        print("side panel: rejected without allowed_top_origins:", not strict.ok, "| accepted with it:", allowed.ok)
+        ok &= (not strict.ok) and allowed.ok
 
         print("EXTENSION E2E PASSED" if ok else "EXTENSION E2E FAILED")
         return 0 if ok else 1

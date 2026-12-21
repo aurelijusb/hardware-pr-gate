@@ -133,6 +133,10 @@ class Policy:
     protected_paths: list[str] = field(default_factory=lambda: ["**"])
     binding: str = "merge-parent"  # merge-parent | expected | none
     verify_merge_tree: bool = True
+    # Cross-origin assertions (sign page framed by the browser extension's
+    # side panel) are accepted only when the top-level origin is listed,
+    # e.g. "chrome-extension://lmeemanoeannmljafpkejdiehldjojdn".
+    allowed_top_origins: list[str] = field(default_factory=list)
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> "Policy":
@@ -285,8 +289,11 @@ def verify_token(
         errors.append("clientData.challenge does not match header/payload")
     if cd.get("origin") not in key.origins:
         errors.append(f"origin {cd.get('origin')!r} is not allowed for this key")
-    if cd.get("crossOrigin") is True:
-        errors.append("cross-origin assertions are not accepted")
+    if cd.get("crossOrigin") is True and cd.get("topOrigin") not in policy.allowed_top_origins:
+        errors.append(
+            f"cross-origin assertion (framed by {cd.get('topOrigin')!r}) is not allowed; "
+            "add it to policy allowed_top_origins"
+        )
 
     # --- Authenticator data ---------------------------------------------------
     ad = t.authenticator_data

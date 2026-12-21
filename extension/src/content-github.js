@@ -128,6 +128,8 @@
     const info = prInfo();
     if (!info || busy) return;
     busy = true;
+    // First, still inside the click's user gesture: open the side panel.
+    chrome.runtime.sendMessage({ type: "open-panel" }).catch(() => {});
     const buttons = [document.getElementById(FLOAT_ID), ...document.querySelectorAll(`.${INLINE_CLASS}`)].filter(Boolean);
     const labels = buttons.map((b) => b.textContent);
     buttons.forEach((b) => { b.disabled = true; b.textContent = "🔑 Touch your YubiKey…"; });

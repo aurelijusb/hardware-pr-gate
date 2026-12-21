@@ -40,9 +40,11 @@ bound to the reviewed PR head SHA.
    <https://aurelijus.banelis.lt/tools/yubikey-pr-register/>, and touch the key.
    The page exports a trusted-key entry (JWK + RFC 7638 `kid`) that the extension
    stores, and that you add to `trusted-keys.json`.
-2. **Sign**: on a PR page click **🔑 Sign review with YubiKey**. The page shows
-   what you approve, you touch the key, and the extension appends the trailers to
-   the merge commit message (and copies them to the clipboard).
+2. **Sign**: in GitHub's "Confirm merge" dialog, click **🔑 Sign with YubiKey**
+   (or use the floating button before opening the dialog). Chrome's side panel
+   shows what you approve (repo, PR, head SHA), you touch the key, and the
+   extension fills "Extended description" with the trailers. If the side panel
+   can't open, a small popup window is used instead.
 3. **Verify**: the gate checks every first-parent commit on `main` that changes a
    protected path (`infra/**`, CI config, the trust config itself …) before deploy.
 
@@ -157,6 +159,7 @@ By default (`--config-source git`) the trusted keys and policy are read from the
 | `verify_merge_tree` | `true` | Reject merges whose tree ≠ clean merge of parents (git ≥ 2.38). |
 | `repository` | – | `owner/name` the signatures must name (else from CI env / `--repo`). |
 | `audience` | `yubikey-pr-gate` | Must equal the token `aud`. |
+| `allowed_top_origins` | `[]` | Accept signatures made in the sign page framed by these top-level origins (the extension's side panel: `chrome-extension://<id>`). |
 
 ## Status
 

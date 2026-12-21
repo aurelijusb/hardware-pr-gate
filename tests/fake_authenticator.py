@@ -64,6 +64,7 @@ class FakeKey:
         origin: str | None = None,
         rp_id: str | None = None,
         tamper_payload: dict | None = None,
+        top_origin: str | None = None,
     ) -> str:
         header = {"alg": "ES256", "typ": "review+webauthn", "kid": self.kid}
         payload = {
@@ -74,10 +75,10 @@ class FakeKey:
         h = b64u_encode(json.dumps(header, separators=(",", ":")).encode())
         p = b64u_encode(json.dumps(payload, separators=(",", ":")).encode())
         challenge = b64u_encode(hashlib.sha256(f"{h}.{p}".encode()).digest())
-        cdj = json.dumps(
-            {"type": "webauthn.get", "challenge": challenge, "origin": origin or self.origin, "crossOrigin": False},
-            separators=(",", ":"),
-        ).encode()
+        client = {"type": "webauthn.get", "challenge": challenge, "origin": origin or self.origin, "crossOrigin": False}
+        if top_origin:
+            client.update(crossOrigin=True, topOrigin=top_origin)
+        cdj = json.dumps(client, separators=(",", ":")).encode()
         self.sign_count += 1
         ad = hashlib.sha256((rp_id or self.rp_id).encode()).digest() + bytes([flags]) + self.sign_count.to_bytes(4, "big")
         sig = self._sign(ad + hashlib.sha256(cdj).digest())

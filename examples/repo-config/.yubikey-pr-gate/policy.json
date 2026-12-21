@@ -16,5 +16,8 @@
     "**/*.tf",
     "**/Dockerfile",
     "**/iam*.json"
+  ],
+  "allowed_top_origins": [
+    "chrome-extension://lmeemanoeannmljafpkejdiehldjojdn"
   ]
 }

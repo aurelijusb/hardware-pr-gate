@@ -11,8 +11,9 @@ signature only counts if its key is in a repository's `trusted-keys.json`.
    Register (one-time $5 fee) with a Google account that has 2-step
    verification.
 2. **First upload** (the API cannot create items):
-   `python3 extension/build.py config/aurelijus.banelis.lt.json`, then
-   **New item** and upload `dist/aurelijus.banelis.lt.zip`.
+   `python3 extension/build.py config/aurelijus.banelis.lt.json --store`, then
+   **New item** and upload `dist/aurelijus.banelis.lt-store.zip` (built without the
+   manifest `key`, which the store rejects).
 3. **Fill in the tabs** with the texts below:
    - *Store listing*: description, category **Developer Tools**, icon
      `store/store-icon-128.png`, screenshots `store/screenshots/*.png`.
@@ -40,6 +41,13 @@ signature only counts if its key is in a repository's `trusted-keys.json`.
    A refresh token from an OAuth app left in *Testing* status expires after
    7 days. Set the consent screen to *In production*. Verification isn't
    needed for personal use.
+
+6. **Side panel for the store build.** The store assigns its own extension ID
+   (unpacked builds use the fixed `manifestKey` ID
+   `lmeemanoeannmljafpkejdiehldjojdn`). Add `chrome-extension://<store id>` to
+   the register page's `frame-ancestors` (`print-csp.py --frame-ancestors …`)
+   and to every repository's `policy.json` `allowed_top_origins`. Until then
+   the store build signs in a popup window instead.
 
 ## Releasing an update
 

@@ -30,11 +30,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build
-        run: python3 extension/build.py config/aurelijus.banelis.lt.json
+        run: python3 extension/build.py config/aurelijus.banelis.lt.json --store   # no manifest key: the store assigns the id
       - uses: actions/upload-artifact@v4
         with:
           name: extension-${{ github.sha }}
-          path: dist/aurelijus.banelis.lt.zip
+          path: dist/aurelijus.banelis.lt-store.zip
       - name: Upload and submit for review
         env:
           CWS_CLIENT_ID: ${{ secrets.CWS_CLIENT_ID }}
@@ -42,4 +42,4 @@ jobs:
           CWS_REFRESH_TOKEN: ${{ secrets.CWS_REFRESH_TOKEN }}
           CWS_PUBLISHER_ID: ${{ vars.CWS_PUBLISHER_ID }}
           CWS_EXTENSION_ID: ${{ vars.CWS_EXTENSION_ID }}
-        run: python3 extension/publish.py dist/aurelijus.banelis.lt.zip
+        run: python3 extension/publish.py dist/aurelijus.banelis.lt-store.zip

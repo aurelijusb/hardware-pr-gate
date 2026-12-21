@@ -103,6 +103,16 @@ class MessageTests(unittest.TestCase):
         self.assertFalse(self.verify(msg(ALICE.trailers(REPO, 7, SHA, origin="https://evil.example"))).ok)
         self.assertFalse(self.verify(msg(ALICE.trailers(REPO, 7, SHA, rp_id="evil.example"))).ok)
 
+    def test_cross_origin_only_from_allowed_extension(self):
+        ext = "chrome-extension://lmeemanoeannmljafpkejdiehldjojdn"
+        framed = msg(ALICE.trailers(REPO, 7, SHA, top_origin=ext))
+        r = self.verify(framed)
+        self.assertFalse(r.ok)
+        self.assertIn("allowed_top_origins", " ".join(r.signatures[0].errors))
+        self.assertTrue(self.verify(framed, Policy(allowed_top_origins=[ext])).ok)
+        evil = msg(ALICE.trailers(REPO, 7, SHA, top_origin="https://evil.example"))
+        self.assertFalse(self.verify(evil, Policy(allowed_top_origins=[ext])).ok)
+
     def test_expired_and_future(self):
         now = int(time.time())
         self.assertFalse(self.verify(msg(ALICE.trailers(REPO, 7, SHA, iat=now - 30 * 86400))).ok)
