@@ -107,7 +107,8 @@ def main() -> int:
         # 2. The options page sees the stored key.
         opts = cdp.call("Target.createTarget", {"url": f"chrome-extension://{ext_id}/options.html"}, session=False)["targetId"]
         attach(cdp, opts)
-        cdp.wait_for("document.readyState === 'complete'")
+        # The target starts on about:blank; wait until the extension page itself is live.
+        cdp.wait_for("location.protocol === 'chrome-extension:' && document.readyState === 'complete' && !!chrome.storage?.local")
         stored = cdp.eval("chrome.storage.local.get('keys').then(r => r.keys.map(k => k.kid))")
         assert stored == [entry["kid"]], stored
 

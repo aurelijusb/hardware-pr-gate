@@ -78,8 +78,12 @@ python3 tests/e2e_extension.py         # built extension + page + mock PR page +
 ```sh
 python3 extension/build.py config/aurelijus.banelis.lt.json
 # -> dist/aurelijus.banelis.lt/       chrome://extensions → Developer mode → Load unpacked
-# -> dist/aurelijus.banelis.lt.zip    Chrome Web Store upload
+# -> dist/aurelijus.banelis.lt.zip    Chrome Web Store upload, or host it next to the page
 ```
+
+The register page links to `yubikey-pr-gate-chrome.zip` in its own directory, so
+publish the zip there under that name to offer a download (as
+https://aurelijus.banelis.lt/tools/yubikey-pr-register/ does).
 
 To host it yourself, copy `register-page/index.html` to any HTTPS path, write a
 config with your `registerUrl`, and build:
@@ -105,17 +109,24 @@ from framing the sign page to trick a reviewer into touching the key.
 
 ### Protect a repository
 
-1. Copy `examples/repo-config/.yubikey-pr-gate/` into the repository and put the
-   exported key entries into `trusted-keys.json`.
-2. Add the CI job: `examples/circleci/config.yml` or
-   `examples/github-actions/yubikey-pr-gate.yml`, and make deploy depend on it.
-3. Merge with **"Create a merge commit"** (default `binding: merge-parent`). For
-   squash merges, use `binding: expected` and pass `--expected-head-sha` from the
-   GitHub API.
+Adoption is two PRs, because the gate reads trust from the parent of each merge:
+
+1. **Trust PR:** copy `examples/repo-config/.yubikey-pr-gate/` into the
+   repository, put the exported key entries in `trusted-keys.json`, set
+   `repository` and `protected_paths` in `policy.json`, and merge.
+2. **Gate PR:** add the job from `examples/github-actions/yubikey-pr-gate.yml`
+   (or `examples/circleci/config.yml`) and make deploy jobs depend on it. This
+   merge touches CI config, so it must already carry your YubiKey signature,
+   which also makes it the first real end-to-end check.
+
+Merge with **"Create a merge commit"** (default `binding: merge-parent`). For
+squash merges, use `binding: expected` and pass `--expected-head-sha` from the
+GitHub API.
 
 ```sh
 pip install "git+https://github.com/aurelijusb/youbikey-pr-gate@<reviewed-sha>"
-yubikey-pr-gate gate  "$LAST_DEPLOYED..HEAD"   # CI gate
+yubikey-pr-gate gate --since-adoption           # CI gate: all history since the trust config was added
+yubikey-pr-gate gate  "$LAST_DEPLOYED..HEAD"   # or an explicit range
 yubikey-pr-gate verify-commit HEAD             # one merge commit
 yubikey-pr-gate inspect < message.txt          # decode trailers for humans
 yubikey-pr-gate --config-source file --keys k.json --policy p.json verify-message --head-sha <sha> msg.txt

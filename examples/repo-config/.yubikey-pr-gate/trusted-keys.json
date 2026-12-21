@@ -1,18 +1,20 @@
 {
   "keys": [
     {
-      "reviewer": "aurelijusbanelis-poc",
-      "kid": "LZC2Qx_ARAOCG8fXKJhicElgrrep_dHAd1bPY2PkebY",
+      "reviewer": "aurelijusb",
+      "kid": "mEMFKCQw9kCzBxmdOUEva6Mr5qZyVzMUu9BYxe8TcRo",
       "jwk": {
         "crv": "P-256",
         "kty": "EC",
-        "x": "BBwDHGWkHbTt4PVsCPbRc4PyaHgch9RuEGkXdbS-fbg",
-        "y": "21zSqWS5v7qdCU5kFEl_sbReHGCy8dlZQDso0LNaKF4"
+        "x": "5vi4OjA4GLfENBRai1AMIIytQB4vWHom0rU5en8JcyI",
+        "y": "5cOI8yUxw_OVyFLOXtOd3LfdQMu_O6DyfRb7MlNAnK8"
       },
       "rp_id": "aurelijus.banelis.lt",
-      "origins": ["https://aurelijus.banelis.lt"],
-      "credential_id": "",
-      "added": "2026-12-10"
+      "origins": [
+        "https://aurelijus.banelis.lt"
+      ],
+      "credential_id": "ETk0rtZPPuhrhMJKwIHSHAkL-stTMJRuhIcCgq3JRECgHMOtV9orD6sBT7at2UHpL9wZaLPAL3QDhI0GlT_v9w",
+      "added": "2026-12-14"
     }
   ]
 }
