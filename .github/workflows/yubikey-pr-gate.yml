@@ -1,0 +1,23 @@
+# Dogfooding: every first-parent commit on main after adoption that touches a
+# protected path (see .yubikey-pr-gate/policy.json) must be a merge commit
+# carrying a valid YubiKey review signature from a trusted key.
+name: yubikey-pr-gate
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  workflow_call:   # reused by publish-extension.yml
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Verify hardware review signatures since adoption
+        run: PYTHONPATH=verifier python3 -m yubikey_pr_gate gate --since-adoption

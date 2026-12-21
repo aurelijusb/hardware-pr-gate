@@ -56,7 +56,8 @@ instead of calling WebAuthn itself.
 | --- | --- |
 | `verifier/yubikey_pr_gate/` | Python ≥ 3.10 verifier + CLI. **No dependencies** (pure-Python P-256). |
 | `register-page/index.html` | Static register/sign page (single file). Host it on your HTTPS origin; `print-csp.py` prints its security headers. |
-| `extension/` | Chrome MV3 extension sources + `build.py` that bakes in a deployment config. |
+| `extension/` | Chrome MV3 extension sources, `build.py` (bakes in a deployment config), `publish.py` (Web Store API v2). |
+| `store/` | Chrome Web Store listing texts, screenshots, icon generator. |
 | `config/aurelijus.banelis.lt.json` | Example deployment config. |
 | `examples/` | Repo config, CircleCI, GitHub Actions, AWS Lambda, runnable `demo.sh`. |
 | `docs/FORMAT.md`, `docs/THREAT-MODEL.md` | Token specification and security notes. |
@@ -72,6 +73,14 @@ python3 -m unittest discover -s tests  # 25 tests
 python3 tests/e2e_browser.py           # real page + Chrome virtual authenticator + verifier
 python3 tests/e2e_extension.py         # built extension + page + mock PR page + verifier
 ```
+
+### Chrome Web Store (Unlisted)
+
+The extension can be published as an **Unlisted** Chrome Web Store item, for
+one-click install and automatic updates. Bumping `extension/version.txt` in a
+YubiKey-signed merge uploads and submits a new version through
+`.github/workflows/publish-extension.yml`. The one-time setup, store texts,
+screenshots and privacy policy are in [store/README.md](store/README.md).
 
 ### Build the extension
 
