@@ -11,7 +11,6 @@ hosts its own register page builds its own extension.
 from __future__ import annotations
 
 import argparse
-import base64
 import json
 import shutil
 import sys
@@ -20,10 +19,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 SRC = Path(__file__).resolve().parent / "src"
-# 128x128 key icon is optional; a 1x1 transparent PNG keeps Chrome happy if absent.
-FALLBACK_ICON = base64.b64decode(
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
-)
+VERSION_FILE = Path(__file__).resolve().parent / "version.txt"
 
 
 def load_config(path: Path) -> dict:
@@ -48,13 +44,7 @@ def build(cfg: dict, out: Path, version: str) -> Path:
     url = urlparse(cfg["registerUrl"])
     target = out / url.hostname
     shutil.rmtree(target, ignore_errors=True)
-    target.mkdir(parents=True)
-
-    for f in SRC.iterdir():
-        if f.name != "manifest.template.json":
-            shutil.copy2(f, target / f.name)
-    if not (target / "icon128.png").exists():
-        (target / "icon128.png").write_bytes(FALLBACK_ICON)
+    shutil.copytree(SRC, target, ignore=shutil.ignore_patterns("manifest.template.json"))
 
     register_match = f"{url.scheme}://{url.netloc}{url.path}*"
     # GitHub is a SPA: inject on the whole site, the script itself checks for /pull/<n>.
@@ -75,8 +65,8 @@ def build(cfg: dict, out: Path, version: str) -> Path:
 
     zpath = out / f"{url.hostname}.zip"
     with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as z:
-        for f in sorted(target.iterdir()):
-            z.write(f, f.name)
+        for f in sorted(p for p in target.rglob("*") if p.is_file()):
+            z.write(f, f.relative_to(target).as_posix())
     return target
 
 
@@ -84,7 +74,8 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("config", type=Path)
     ap.add_argument("--out", type=Path, default=Path("dist"))
-    ap.add_argument("--version", default="0.1.0")
+    ap.add_argument("--version", default=VERSION_FILE.read_text().strip(),
+                    help="manifest version (default: extension/version.txt; bump it to publish)")
     a = ap.parse_args()
     target = build(load_config(a.config), a.out, a.version)
     print(f"built {target} (load unpacked) and {target}.zip")

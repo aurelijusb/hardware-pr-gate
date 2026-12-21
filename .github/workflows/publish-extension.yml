@@ -1,0 +1,45 @@
+# Publish the Chrome extension to the Chrome Web Store (Unlisted) whenever
+# extension/version.txt changes on main. Only code that passed the YubiKey
+# gate is uploaded: the gate protects the publishing of the extension itself.
+#
+# One-time setup: store/README.md (first upload is manual; then set the
+# CWS_* secrets and variables). Without them this workflow skips publishing.
+name: publish-extension
+on:
+  push:
+    branches: [main]
+    paths: [extension/version.txt]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-extension
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    uses: ./.github/workflows/yubikey-pr-gate.yml
+
+  publish:
+    needs: gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: chrome-web-store
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: python3 extension/build.py config/aurelijus.banelis.lt.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: extension-${{ github.sha }}
+          path: dist/aurelijus.banelis.lt.zip
+      - name: Upload and submit for review
+        env:
+          CWS_CLIENT_ID: ${{ secrets.CWS_CLIENT_ID }}
+          CWS_CLIENT_SECRET: ${{ secrets.CWS_CLIENT_SECRET }}
+          CWS_REFRESH_TOKEN: ${{ secrets.CWS_REFRESH_TOKEN }}
+          CWS_PUBLISHER_ID: ${{ vars.CWS_PUBLISHER_ID }}
+          CWS_EXTENSION_ID: ${{ vars.CWS_EXTENSION_ID }}
+        run: python3 extension/publish.py dist/aurelijus.banelis.lt.zip

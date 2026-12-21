@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>YubiKey PR Gate – privacy policy</title>
+</head>
+<body>
+<h1>YubiKey PR Gate – privacy policy</h1>
+<p>Applies to the “YubiKey PR Gate” Chrome extension and its register/sign page
+  at <a href="./">this site</a>. Last updated: 2026-12-21.</p>
+
+<h2>What is processed</h2>
+<ul>
+  <li><b>Security key public keys</b> (JWK), credential IDs and the reviewer name you type in.
+    They are stored in the extension's local storage (<code>chrome.storage.local</code>) on your
+    computer, and are shown to you so that you can add them to your repositories yourself.</li>
+  <li><b>Pull request identifiers</b> (repository, PR number, head commit SHA) of the pull request
+    you choose to sign. They become part of the signature, which the extension puts into the merge
+    commit message on GitHub and copies to your clipboard.</li>
+  <li><b>Optional GitHub token</b>, if you enter one. It is stored in local storage and sent only to
+    <code>api.github.com</code>, to read the head commit SHA of the pull request you sign.</li>
+</ul>
+
+<h2>What is not done</h2>
+<ul>
+  <li>No data is sent to the author or any third party. No analytics, tracking, ads or remote code.</li>
+  <li>Private keys never leave your security key. The page and extension only use the browser's
+    WebAuthn API.</li>
+  <li>The extension reads GitHub pages only to add the signing button and the signature to the merge
+    commit message box. Page content is not collected or transmitted.</li>
+  <li>Data is not sold, transferred or used for any purpose other than the single purpose above.</li>
+</ul>
+
+<h2>Retention and removal</h2>
+<p>Everything stays on your computer until you click “Forget” in the extension, clear the
+  extension's data, or uninstall it. Signatures you add to commit messages become part of your
+  repository's git history.</p>
+
+<h2>Contact</h2>
+<p>Open an issue in the
+  <a href="https://github.com/aurelijusb/youbikey-pr-gate">youbikey-pr-gate repository</a>.</p>
+</body>
+</html>
