@@ -121,7 +121,8 @@ def serve(directory: Path) -> tuple[http.server.ThreadingHTTPServer, int]:
 
         def end_headers(self):
             # Serve HTML with the production CSP so hash drift breaks the test.
-            if self.path.split("?")[0].split("#")[0].endswith(("/", ".html")):
+            path = self.path.split("?")[0].split("#")[0]
+            if path.endswith(("/", ".html")) and "/pull/" not in path:  # not on mock GitHub pages
                 for k, v in security_headers.items():
                     self.send_header(k, v)
             super().end_headers()
