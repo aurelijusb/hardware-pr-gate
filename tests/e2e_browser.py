@@ -109,11 +109,11 @@ class Cdp:
         self.proc.wait(5)
 
 
-def serve(directory: Path, frame_ancestors: list[str] | None = None) -> tuple[http.server.ThreadingHTTPServer, int]:
+def serve(directory: Path, frame_ancestors: list[str] | None = None, page: Path = ROOT / "register-page/index.html") -> tuple[http.server.ThreadingHTTPServer, int]:
     sys.path.insert(0, str(ROOT / "register-page"))
     import importlib
 
-    security_headers = importlib.import_module("print-csp").headers(frame_ancestors)
+    security_headers = importlib.import_module("print-csp").headers(frame_ancestors, page)
 
     class Quiet(http.server.SimpleHTTPRequestHandler):
         def log_message(self, *a):  # noqa: D401 - silence access log

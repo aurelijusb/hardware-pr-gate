@@ -58,6 +58,7 @@ instead of calling WebAuthn itself.
 | --- | --- |
 | `verifier/yubikey_pr_gate/` | Python ≥ 3.10 verifier + CLI. **No dependencies** (pure-Python P-256). |
 | `register-page/index.html` | Static register/sign page (single file). Host it on your HTTPS origin; `print-csp.py` prints its security headers. |
+| `sign-app/` | Phone web app (NFC or USB): sign a PR or free text without the extension, copy the result anywhere. |
 | `extension/` | Chrome MV3 extension sources, `build.py` (bakes in a deployment config), `publish.py` (Web Store API v2). |
 | `store/` | Chrome Web Store listing texts, screenshots, icon generator. |
 | `config/aurelijus.banelis.lt.json` | Example deployment config. |
@@ -73,6 +74,7 @@ instead of calling WebAuthn itself.
 ./examples/demo.sh                     # throw-away repo: signed merge passes, unsigned fails
 python3 -m unittest discover -s tests  # 25 tests
 python3 tests/e2e_browser.py           # real page + Chrome virtual authenticator + verifier
+python3 tests/e2e_sign_app.py          # phone web app + virtual NFC key + verifier
 python3 tests/e2e_extension.py         # built extension + page + mock PR page + verifier
 ```
 
@@ -117,6 +119,31 @@ from framing the sign page to trick a reviewer into touching the key.
 
 `userVerification: "required"` additionally asks for the YubiKey PIN. Pair it with
 `"require_user_verification": true` in the policy.
+
+### Sign from a phone, or outside GitHub
+
+`sign-app/` is a static page for places without the extension, such as the
+GitHub Android app or a chat with an AI agent. Hosted next to the register page
+(same host, so the same keys work):
+<https://aurelijus.banelis.lt/tools/yubikey-sign/>.
+
+- **Keys:** paste an entry from `trusted-keys.json`, or register a new key.
+- **Pull request:** produces the same `Review-*` trailers as the extension.
+  Prefill with `#pr=<url-encoded PR link>&head=<head sha>`.
+- **Text:** signs "approve" or "reject" plus the exact text. Prefill with
+  `#text=<url-encoded text>`. Put a unique request id in the text: a signature
+  can be copied, and the id is what ties it to one request.
+
+Check a signed text where the decision is used. Exit code 0 means a trusted key
+approved exactly this text within `--max-age` seconds (default 3600):
+
+```sh
+yubikey-pr-gate --keys trusted-keys.json --policy policy.json \
+  verify-statement --text-file request.txt signed.txt
+```
+
+An agent must run the verifier: reading the pasted text proves nothing. Keep
+`trusted-keys.json` and the verifier where the agent can't change them.
 
 ### Protect a repository
 

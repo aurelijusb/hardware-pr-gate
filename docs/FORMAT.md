@@ -80,3 +80,18 @@ counts toward `min_signatures`, so two keys of one person count once.
 with `payload.head_sha == parent[1]`. With `verify_merge_tree`, the commit tree
 must also equal `git merge-tree --write-tree parent[0] parent[1]`. Together these
 mean the content that landed is exactly "base + the reviewed head".
+
+## Signed text (`statement+webauthn`)
+
+Same token and WebAuthn binding, in a `Statement-Signature:` line. The header
+`typ` is `statement+webauthn` and the payload replaces the PR fields:
+
+```json
+{"iss": "https://aurelijus.banelis.lt", "sub": "aurelijusb", "iat": 1796730402,
+ "aud": "yubikey-statement", "decision": "approve", "text": "Routine #7: deploy?"}
+```
+
+`decision` is `approve` or `reject`. `text` has LF line ends and no surrounding
+whitespace. Any copy of the text outside the token is not verified. `typ` and
+`aud` differ from PR approvals, so neither kind is accepted as the other.
+Messages with more than one `Statement-Signature:` line are rejected.

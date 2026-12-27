@@ -7,6 +7,9 @@ signature only counts if its key is in a repository's `trusted-keys.json`.
 
 ## One-time setup (done by the owner, in a browser)
 
+0. **Make this repository public**, or remove its links from the description
+   and privacy policy: reviewers and users can't open a private one, and nobody
+   else can run the verifier.
 1. **Developer account**: https://chrome.google.com/webstore/devconsole.
    Register (one-time $5 fee) with a Google account that has 2-step
    verification.
@@ -76,7 +79,7 @@ touch: signs the PR head and adds the signature to the merge commit.
 >
 > AI agents and bots can write code and open pull requests. High-risk changes
 > should still be approved by a person who physically touched a security key.
-> YubiKey PR Gate adds a "Sign review with YubiKey" button to GitHub pull
+> YubiKey PR Gate adds a "Sign with YubiKey" button to GitHub pull
 > request pages. When you click it, you see what you are approving (repository,
 > PR number, head commit) and touch your security key. A WebAuthn signature
 > over exactly that commit is then added to the merge commit message as a
@@ -109,6 +112,7 @@ security key, and add the signature to the merge commit message.
 | --- | --- |
 | `storage` | Stores the public key and credential ID of the user's registered security key, and an optional GitHub token, locally. |
 | `clipboardWrite` | Copies the generated signature to the clipboard, as a fallback when GitHub's merge message box can't be found. |
+| `sidePanel` | Shows the approval page (repository, PR, head commit) next to the pull request while the user signs. |
 | Host `https://api.github.com/*` | Reads the head commit SHA of the pull request being signed, so that the signature covers the exact commit. |
 | Content script on `https://github.com/*` | Adds the signing button on pull request pages and puts the signature into the merge commit message box. GitHub is a single-page app, so the script is injected site-wide and only acts on `/pull/<n>` URLs. |
 | Content script on the register page | Relays registration and signing results from the HTTPS register/sign page (which owns the WebAuthn relying party ID) to the extension. |

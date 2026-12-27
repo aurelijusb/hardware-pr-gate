@@ -1,0 +1,281 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#1f6feb">
+<title>YubiKey Sign</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<style>
+  :root { color-scheme: light dark; --line: rgba(127,127,127,.4); --fill: rgba(127,127,127,.12); }
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 38rem; margin: 0 auto; padding: 1rem 1rem 3rem; }
+  h1 { font-size: 1.35rem; margin: 0 0 1rem; }
+  h2 { font-size: 1.05rem; margin: 1.5rem 0 .25rem; }
+  label { display: block; margin: .9rem 0 .25rem; font-weight: 600; }
+  input, textarea, select { font: inherit; width: 100%; box-sizing: border-box; padding: .6rem; border: 1px solid var(--line); border-radius: 6px; }
+  textarea { min-height: 8rem; resize: vertical; }
+  .mono { font: 13px/1.45 ui-monospace, Menlo, monospace; word-break: break-all; }
+  button { font: inherit; min-height: 44px; padding: .5rem 1rem; border-radius: 6px; border: 1px solid var(--line); cursor: pointer; }
+  button.primary { background: #1f6feb; color: #fff; border-color: #1f6feb; font-weight: 600; }
+  .row { display: flex; gap: .6rem; margin-top: 1rem; flex-wrap: wrap; } .row > button { flex: 1; }
+  nav { display: flex; border-bottom: 1px solid var(--line); }
+  nav button { flex: auto; padding: .5rem; white-space: nowrap; border: 0; border-bottom: 3px solid transparent; border-radius: 0; background: none; color: inherit; }
+  nav button[aria-selected=true] { border-color: #1f6feb; font-weight: 600; }
+  #status { margin: 1rem 0; padding: .6rem .8rem; border-radius: 6px; background: var(--fill); }
+  #status.ok { background: rgba(26,127,55,.2); } #status.bad { background: rgba(207,34,46,.2); }
+  .hint { color: #6e7781; font-size: .9rem; margin: .25rem 0; }
+  .key { border-top: 1px solid var(--line); padding: .7rem 0; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<h1>YubiKey Sign</h1>
+<nav role="tablist">
+  <button role="tab" id="tab-pr" data-tab="pr">Pull request</button>
+  <button role="tab" id="tab-text" data-tab="text">Text</button>
+  <button role="tab" id="tab-keys" data-tab="keys">Keys</button>
+</nav>
+<div id="status" role="status" hidden></div>
+
+<section id="signer" hidden>
+  <label for="key-select">Sign with key</label>
+  <select id="key-select"></select>
+</section>
+
+<section id="pane-pr" hidden>
+  <label for="pr-url">Pull request link</label>
+  <input id="pr-url" inputmode="url" autocomplete="off" placeholder="https://github.com/owner/repo/pull/1">
+  <label for="head-sha">Head commit SHA or commit link</label>
+  <input id="head-sha" class="mono" autocomplete="off" autocapitalize="off" spellcheck="false">
+  <p class="hint">The last commit in the pull request, all 40 characters.</p>
+  <div class="row"><button id="sign-pr" class="primary">Approve and sign</button></div>
+</section>
+
+<section id="pane-text" hidden>
+  <label for="text">Text to decide on</label>
+  <textarea id="text"></textarea>
+  <p class="hint">Say what you decide and for which request. Signed text can be copied, so avoid a bare “yes”.</p>
+  <div class="row">
+    <button id="sign-reject">Reject and sign</button>
+    <button id="sign-approve" class="primary">Approve and sign</button>
+  </div>
+</section>
+
+<section id="result" hidden>
+  <label for="output">Signed text</label>
+  <textarea id="output" class="mono" readonly></textarea>
+  <div class="row"><button id="copy" class="primary">Copy</button><button id="share" hidden>Share</button></div>
+</section>
+
+<section id="pane-keys" hidden>
+  <div id="key-list"></div>
+  <h2>Add a key you already registered</h2>
+  <p class="hint">Paste its entry or a whole trusted-keys.json. These hold public data only.</p>
+  <textarea id="import-json" class="mono" aria-label="Key entry JSON" spellcheck="false"></textarea>
+  <div class="row"><button id="import">Add key</button></div>
+  <h2>Register a new key</h2>
+  <label for="reviewer">Your name, such as your GitHub login</label>
+  <input id="reviewer" autocomplete="username" autocapitalize="off">
+  <div class="row"><button id="register">Register with NFC or USB</button></div>
+  <p class="hint">Signatures count only after the new entry is added to the verifier's trusted-keys.json.</p>
+</section>
+
+<script>
+"use strict";
+(() => {
+  const STORE = "ypg-sign-keys", LAST = "ypg-sign-last";
+  const enc = new TextEncoder();
+  const $ = (id) => document.getElementById(id);
+  const rpId = location.hostname;
+
+  // ---------- helpers ----------
+  const b64u = (buf) => btoa(Array.from(new Uint8Array(buf), (b) => String.fromCharCode(b)).join(""))
+    .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  const unb64u = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+  const sha256 = async (data) => new Uint8Array(await crypto.subtle.digest("SHA-256", data));
+  const concat = (a, b) => { const out = new Uint8Array(a.length + b.length); out.set(a); out.set(b, a.length); return out; };
+  const thumbprint = async (k) => b64u(await sha256(enc.encode(JSON.stringify({ crv: k.crv, kty: k.kty, x: k.x, y: k.y }))));
+  // Same rule as normalize_text() in the verifier.
+  const normalize = (t) => t.replace(/\r\n?/g, "\n").replace(/^[ \t\n]+|[ \t\n]+$/g, "");
+
+  // DER ECDSA signature -> raw r||s for WebCrypto
+  function derToRaw(der) {
+    let i = 2;
+    const read = () => {
+      if (der[i++] !== 2) throw new Error("unexpected signature format");
+      const len = der[i++]; let v = der.slice(i, i + len); i += len;
+      while (v.length > 32 && v[0] === 0) v = v.slice(1);
+      const out = new Uint8Array(32); out.set(v, 32 - v.length); return out;
+    };
+    return concat(read(), read());
+  }
+
+  function status(msg, kind) {
+    const el = $("status"); el.hidden = !msg; el.className = kind || ""; el.textContent = msg || "";
+    if (msg) el.scrollIntoView({ block: "nearest" });
+  }
+  const explain = (e) => e.name === "NotAllowedError"
+    ? "No signature: the request was cancelled, timed out, or this key is not the one selected." : e.message;
+
+  async function copy(text) {
+    try { await navigator.clipboard.writeText(text); status("Copied.", "ok"); }
+    catch { status("Copying was blocked. Select the text and copy it by hand.", "bad"); }
+  }
+
+  // ---------- keys (public data only, in localStorage) ----------
+  function keys() {
+    try { const k = JSON.parse(localStorage.getItem(STORE)); return Array.isArray(k) ? k : []; } catch { return []; }
+  }
+  function saveKeys(list) { localStorage.setItem(STORE, JSON.stringify(list)); renderKeys(); }
+
+  function renderKeys() {
+    const list = keys(), last = localStorage.getItem(LAST);
+    $("key-select").replaceChildren(...list.map((k) => new Option(`${k.reviewer} · ${k.kid.slice(0, 8)}`, k.kid, false, k.kid === last)));
+    $("key-list").replaceChildren(...list.map((k) => {
+      const div = document.createElement("div"); div.className = "key";
+      const name = document.createElement("b"); name.textContent = k.reviewer;
+      const kid = document.createElement("div"); kid.className = "mono"; kid.textContent = k.kid;
+      const row = document.createElement("div"); row.className = "row";
+      const exp = document.createElement("button"); exp.textContent = "Copy entry";
+      exp.onclick = () => copy(JSON.stringify(k, null, 2));
+      const del = document.createElement("button"); del.textContent = "Remove";
+      del.onclick = () => { if (confirm(`Remove key ${k.kid.slice(0, 8)} from this device?`)) saveKeys(keys().filter((x) => x.kid !== k.kid)); };
+      row.append(exp, del); div.append(name, kid, row); return div;
+    }));
+  }
+
+  $("import").onclick = async () => {
+    try {
+      let data;
+      try { data = JSON.parse($("import-json").value); } catch { throw new Error("That is not valid JSON."); }
+      const entries = Array.isArray(data) ? data : Array.isArray(data?.keys) ? data.keys : [data];
+      const good = [];
+      for (const e of entries) {
+        if (!e?.jwk || !e.credential_id || typeof e.reviewer !== "string") throw new Error("An entry needs reviewer, jwk and credential_id.");
+        if (e.rp_id !== rpId) throw new Error(`This key belongs to ${e.rp_id} and can't be used on ${rpId}.`);
+        if ((await thumbprint(e.jwk)) !== e.kid) throw new Error("The key id does not match its public key.");
+        unb64u(e.credential_id);
+        good.push(e);
+      }
+      const ids = new Set(good.map((e) => e.kid));
+      saveKeys([...keys().filter((k) => !ids.has(k.kid)), ...good]);
+      $("import-json").value = "";
+      status(`Added ${good.length === 1 ? "1 key" : good.length + " keys"}.`, "ok");
+    } catch (e) { status(e.message, "bad"); }
+  };
+
+  $("register").onclick = async () => {
+    const reviewer = $("reviewer").value.trim();
+    if (!/^[A-Za-z0-9._@-]{1,64}$/.test(reviewer)) return status("Enter a name using letters, digits and . _ @ -", "bad");
+    try {
+      status("Hold your YubiKey to the phone, or plug it in and touch it.");
+      const cred = await navigator.credentials.create({ publicKey: {
+        rp: { id: rpId, name: "YubiKey PR Gate" },
+        user: { id: crypto.getRandomValues(new Uint8Array(16)), name: reviewer, displayName: reviewer },
+        challenge: crypto.getRandomValues(new Uint8Array(32)),
+        pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+        authenticatorSelection: { authenticatorAttachment: "cross-platform", residentKey: "discouraged", userVerification: "discouraged" },
+        hints: ["security-key"], attestation: "none", timeout: 120000,
+      } });
+      const spki = cred.response.getPublicKey();
+      if (!spki || cred.response.getPublicKeyAlgorithm() !== -7) throw new Error("The key did not return an ES256 public key.");
+      const pub = await crypto.subtle.importKey("spki", spki, { name: "ECDSA", namedCurve: "P-256" }, true, ["verify"]);
+      const full = await crypto.subtle.exportKey("jwk", pub);
+      const jwk = { crv: full.crv, kty: full.kty, x: full.x, y: full.y };
+      const entry = { reviewer, kid: await thumbprint(jwk), jwk, rp_id: rpId, origins: [location.origin],
+        credential_id: b64u(cred.rawId), added: new Date().toISOString().slice(0, 10) };
+      localStorage.setItem(LAST, entry.kid);
+      saveKeys([...keys(), entry]);
+      status("Registered. Copy its entry and add it to trusted-keys.json.", "ok");
+    } catch (e) { status(e.name === "NotAllowedError" ? "Not registered: cancelled or timed out." : e.message, "bad"); }
+  };
+
+  // ---------- sign ----------
+  async function sign(typ, trailer, claims) {
+    const key = keys().find((k) => k.kid === $("key-select").value);
+    if (!key) { show("keys"); throw new Error("Add or register a key first."); }
+    $("result").hidden = true;
+    status("Hold your YubiKey to the phone, or plug it in and touch it.");
+    const part = (o) => b64u(enc.encode(JSON.stringify(o)));
+    const input = part({ alg: "ES256", typ, kid: key.kid }) + "." +
+      part({ iss: location.origin, sub: key.reviewer, iat: Math.floor(Date.now() / 1000), ...claims });
+    const { response } = await navigator.credentials.get({ publicKey: {
+      rpId, challenge: await sha256(enc.encode(input)),
+      allowCredentials: [{ type: "public-key", id: unb64u(key.credential_id), transports: ["nfc", "usb"] }],
+      userVerification: "discouraged", hints: ["security-key"], timeout: 120000,
+    } });
+    const ad = new Uint8Array(response.authenticatorData), cdj = new Uint8Array(response.clientDataJSON), sig = new Uint8Array(response.signature);
+    const pub = await crypto.subtle.importKey("jwk", { ...key.jwk, ext: true }, { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
+    if (!await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, pub, derToRaw(sig), concat(ad, await sha256(cdj)))) {
+      throw new Error("The signature does not match the selected key.");
+    }
+    localStorage.setItem(LAST, key.kid);
+    const { crv, kty, x, y } = key.jwk;
+    return `Review-Public-Key: ${JSON.stringify({ crv, kty, x, y, kid: key.kid })}\n${trailer}: ${input}.${b64u(ad)}.${b64u(cdj)}.${b64u(sig)}`;
+  }
+
+  function showResult(text, msg) {
+    $("output").value = text; $("result").hidden = false; status(msg, "ok");
+    $("result").scrollIntoView({ block: "nearest" });
+  }
+
+  const busy = (fn) => async () => {
+    const buttons = document.querySelectorAll("#sign-pr, #sign-approve, #sign-reject");
+    buttons.forEach((b) => { b.disabled = true; });
+    try { await fn(); } catch (e) { status(explain(e), "bad"); }
+    finally { buttons.forEach((b) => { b.disabled = false; }); }
+  };
+
+  $("sign-pr").onclick = busy(async () => {
+    const pr = $("pr-url").value.trim().match(/^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/([1-9]\d*)(?:[/?#].*)?$/);
+    if (!pr) throw new Error("Enter a link like https://github.com/owner/repo/pull/1");
+    const shas = $("head-sha").value.toLowerCase().match(/(?<![0-9a-f])[0-9a-f]{40}(?![0-9a-f])/g) || [];
+    if (shas.length !== 1) throw new Error("Enter one full 40-character commit SHA.");
+    const out = await sign("review+webauthn", "Review-Signature",
+      { aud: "yubikey-pr-gate", decision: "approve", repo: pr[1], pr: Number(pr[2]), head_sha: shas[0] });
+    showResult(out, `Signed ${pr[1]}#${pr[2]} at ${shas[0].slice(0, 7)}. Paste this at the end of the merge commit description.`);
+  });
+
+  const signText = (decision) => busy(async () => {
+    const text = normalize($("text").value);
+    if (!text) throw new Error("Enter the text you are deciding on.");
+    if (/^(statement-signature|review-signature):/im.test(text)) throw new Error("The text already contains a signature. Remove that line first.");
+    const out = await sign("statement+webauthn", "Statement-Signature", { aud: "yubikey-statement", decision, text });
+    showResult(`${text}\n\nDecision: ${decision}\n${out}`, `Signed: ${decision}.`);
+  });
+  $("sign-approve").onclick = signText("approve");
+  $("sign-reject").onclick = signText("reject");
+
+  $("copy").onclick = () => copy($("output").value);
+  if (navigator.share) {
+    $("share").hidden = false;
+    $("share").onclick = () => navigator.share({ text: $("output").value }).catch((e) => { if (e.name !== "AbortError") status(e.message, "bad"); });
+  }
+  // A signature on screen must always belong to the fields above it.
+  for (const id of ["pr-url", "head-sha", "text", "key-select"]) $(id).addEventListener("input", () => { $("result").hidden = true; });
+
+  // ---------- tabs and prefilled links ----------
+  function show(tab) {
+    for (const t of ["pr", "text", "keys"]) { $("pane-" + t).hidden = t !== tab; $("tab-" + t).setAttribute("aria-selected", t === tab); }
+    $("signer").hidden = tab === "keys" || !keys().length;
+    $("result").hidden = true; status("");
+  }
+  for (const b of document.querySelectorAll("[data-tab]")) b.onclick = () => show(b.dataset.tab);
+
+  // #pr=<PR link>&head=<sha>  or  #text=<text>. Only fills the form: nothing
+  // is signed without a tap here and a touch of the key.
+  function fromLink() {
+    const q = new URLSearchParams(location.hash.slice(1));
+    if (q.has("text")) { show("text"); $("text").value = q.get("text"); }
+    else { show("pr"); if (q.has("pr")) { $("pr-url").value = q.get("pr"); $("head-sha").value = q.get("head") || ""; } }
+    if (!keys().length) { status("This device has no key yet. Add one under Keys first; what you came to sign stays filled in."); }
+  }
+  renderKeys();
+  fromLink();
+  addEventListener("hashchange", fromLink);
+})();
+</script>
+</body>
+</html>

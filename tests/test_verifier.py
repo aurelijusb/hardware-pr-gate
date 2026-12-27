@@ -21,6 +21,7 @@ from yubikey_pr_gate.core import (  # noqa: E402
     load_trusted_keys,
     matches_any,
     verify_message,
+    verify_statement,
 )
 from yubikey_pr_gate.gitgate import adoption_range, gate_range, git_config_loader, verify_commit  # noqa: E402
 
@@ -138,6 +139,55 @@ class MessageTests(unittest.TestCase):
         r = self.verify(msg("Review-Signature: a.b.c"))
         self.assertFalse(r.ok)
         self.assertIn("malformed", r.signatures[0].errors[0])
+
+
+class StatementTests(unittest.TestCase):
+    TEXT = "Routine #7: deploy?"
+
+    def check(self, message, *a, **kw):
+        return verify_statement(message, KEYS, Policy(), *a, **kw)
+
+    def test_valid_approve_and_reject(self):
+        self.assertTrue(self.check(ALICE.statement(self.TEXT), self.TEXT).ok)
+        r = self.check(ALICE.statement(self.TEXT, decision="reject"))
+        self.assertEqual((r.ok, r.payload["decision"]), (True, "reject"))
+
+    def test_rejected(self):
+        now = int(time.time())
+        cases = {
+            "untrusted key": MALLORY.statement(self.TEXT),
+            "tampered text": ALICE.statement(self.TEXT, tamper_payload={"text": "delete all"}),
+            "no touch": ALICE.statement(self.TEXT, flags=0),
+            "replayed later": ALICE.statement(self.TEXT, iat=now - 7200),
+            "future": ALICE.statement(self.TEXT, iat=now + 7200),
+            "unknown decision": ALICE.statement(self.TEXT, decision="maybe"),
+            "wrong audience": ALICE.statement(self.TEXT, aud="yubikey-pr-gate"),
+            "two signatures": ALICE.statement(self.TEXT) + ALICE.statement("x"),
+            "unsigned": "Decision: approve",
+            "garbage": "Statement-Signature: a.b",
+        }
+        for name, message in cases.items():
+            with self.subTest(name):
+                self.assertFalse(self.check(message).ok)
+        self.assertFalse(self.check(ALICE.statement(self.TEXT), "other").ok)
+
+    def test_not_interchangeable_with_pr_approval(self):
+        review = ALICE.token(REPO, 7, SHA)
+        self.assertFalse(self.check(f"Statement-Signature: {review}").ok)
+        as_review = ALICE.statement(self.TEXT).replace("Statement-Signature", "Review-Signature")
+        self.assertFalse(verify_message(as_review, KEYS, Policy(binding="none"), Expected()).ok)
+
+    def test_cli_exit_code_only_zero_for_approval(self):
+        with tempfile.TemporaryDirectory() as d:
+            keys, policy, text = Path(d, "k.json"), Path(d, "p.json"), Path(d, "t.txt")
+            keys.write_text(json.dumps({"keys": [ALICE.trusted_entry()]}))
+            policy.write_text("{}")
+            text.write_text(self.TEXT + "\n")
+            for signed, rc in ((ALICE.statement(self.TEXT), 0), (ALICE.statement(self.TEXT, decision="reject"), 1),
+                               (ALICE.statement("other"), 1), (MALLORY.statement(self.TEXT), 1)):
+                Path(d, "s.txt").write_text(signed)
+                self.assertEqual(rc, cli_main(["--keys", str(keys), "--policy", str(policy), "verify-statement",
+                                               "--text-file", str(text), str(Path(d, "s.txt"))]))
 
 
 class GlobTests(unittest.TestCase):
