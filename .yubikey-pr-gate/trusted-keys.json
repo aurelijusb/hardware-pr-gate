@@ -15,6 +15,22 @@
       ],
       "credential_id": "ETk0rtZPPuhrhMJKwIHSHAkL-stTMJRuhIcCgq3JRECgHMOtV9orD6sBT7at2UHpL9wZaLPAL3QDhI0GlT_v9w",
       "added": "2026-12-14"
+    },
+    {
+      "reviewer": "aurelijusb",
+      "kid": "CftJ6eqkdB3SdxLLGzyS2Fvm5z_Tg0E-517a5xZSpUc",
+      "jwk": {
+        "crv": "P-256",
+        "kty": "EC",
+        "x": "7wRqfSgJolwta_8icMudqO-XRYo_NJSJ-JdwsrliMks",
+        "y": "glw3TbDvUB2-8eyYbnNUpmcFm7reSTfxZov5rmGvl0I"
+      },
+      "rp_id": "aurelijus.banelis.lt",
+      "origins": [
+        "https://aurelijus.banelis.lt"
+      ],
+      "credential_id": "bOc4GH7FB0I1FVawZyuyD_2ZOyf7vMCm89GtzQ5u1afRW2FlTduB7En92VwVt8hCy0kDIBr-5SOBGMPbW5vGAw",
+      "added": "2026-12-21"
     }
   ]
 }
