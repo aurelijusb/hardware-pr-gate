@@ -1,7 +1,7 @@
 {
   "comment": "Dogfooding: changes to the gate itself need a YubiKey-signed merge commit. Trust config is read from the parent of each merge.",
   "audience": "yubikey-pr-gate",
-  "repository": "aurelijusb/youbikey-pr-gate",
+  "repository": "aurelijusb/hardware-pr-gate",
   "min_signatures": 1,
   "binding": "merge-parent",
   "verify_merge_tree": true,

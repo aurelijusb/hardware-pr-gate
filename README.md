@@ -1,4 +1,4 @@
-# YubiKey PR Gate
+# Hardware PR Gate
 
 **Hardware-backed human approval for pull requests, stored in plain git.**
 
@@ -104,7 +104,7 @@ config with your `registerUrl`, and build:
 
 ```json
 {
-  "name": "YubiKey PR Gate (example.com)",
+  "name": "Hardware PR Gate (example.com)",
   "registerUrl": "https://example.com/tools/yubikey-pr-register/",
   "audience": "yubikey-pr-gate",
   "userVerification": "discouraged",

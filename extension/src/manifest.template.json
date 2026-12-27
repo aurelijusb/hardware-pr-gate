@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "__NAME__",
-  "description": "Approve GitHub pull requests with a YubiKey touch: signs the PR head and adds the signature to the merge commit.",
+  "description": "Approve GitHub pull requests by touching a hardware security key. Adds the signature to the merge commit. Supports YubiKey.",
   "version": "__VERSION__",
   "minimum_chrome_version": "116",
   "permissions": [
@@ -15,7 +15,7 @@
     "type": "module"
   },
   "action": {
-    "default_title": "YubiKey PR Gate",
+    "default_title": "Hardware PR Gate",
     "default_popup": "options.html",
     "default_icon": {
       "16": "icons/icon16.png",
