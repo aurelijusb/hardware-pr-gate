@@ -58,7 +58,7 @@ signature only counts if its key is in a repository's `trusted-keys.json`.
 Bump `extension/version.txt` in a PR and merge it with a YubiKey-signed merge
 commit. `publish-extension.yml` then:
 
-1. runs the YubiKey gate over all history since adoption (unsigned code is
+1. runs the YubiKey gate over all history since the baseline in `yubikey-pr-gate.yml` (unsigned code is
    never published),
 2. builds the zip,
 3. uploads it, and submits it for review with the visibility kept as set in

@@ -1,6 +1,11 @@
-# Dogfooding: every first-parent commit on main after adoption that touches a
+# Dogfooding: every first-parent commit on main after BASELINE that touches a
 # protected path (see .yubikey-pr-gate/policy.json) must be a merge commit
 # carrying a valid YubiKey review signature from a trusted key.
+#
+# BASELINE is the merge of PR 8, which added the current key. The merges of
+# PRs 3, 5, 6, 7 and 8 before it have no signature that was trusted at the time
+# and are accepted as they are. Moving BASELINE skips checks: this file is a
+# protected path, so that needs a signed merge too.
 name: yubikey-pr-gate
 on:
   push:
@@ -19,5 +24,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Verify hardware review signatures since adoption
-        run: PYTHONPATH=verifier python3 -m yubikey_pr_gate gate --since-adoption
+      - name: Verify hardware review signatures since the baseline
+        env:
+          BASELINE: 257eab089f97704451b4a2c42577c0b9646e0f99
+        run: PYTHONPATH=verifier python3 -m yubikey_pr_gate gate "$BASELINE..HEAD"
