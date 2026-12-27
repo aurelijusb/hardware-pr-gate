@@ -200,6 +200,12 @@ class GitTests(unittest.TestCase):
         sha = self.pr("infra/main.tf")
         self.assertFalse(verify_commit(sha, KEYS, self.policy, cwd=self.dir).ok)
 
+    def test_unusual_file_names_are_still_protected(self):
+        # git quotes these names unless asked not to
+        for name in ("infra/ą.tf", "infra/a\nb.tf", 'infra/q"uote.tf'):
+            r = verify_commit(self.pr(name), KEYS, self.policy, repository=REPO, cwd=self.dir)
+            self.assertEqual((r.protected, r.ok, r.protected_files), (True, False, [name]))
+
     def test_unprotected_change_skipped(self):
         sha = self.pr("src/app.py")
         r = verify_commit(sha, KEYS, self.policy, cwd=self.dir)

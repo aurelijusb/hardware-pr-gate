@@ -410,7 +410,7 @@ def _glob_to_regex(pattern: str) -> re.Pattern[str]:
         else:
             out.append(re.escape(c))
             i += 1
-    return re.compile("".join(out) + r"\Z")
+    return re.compile("".join(out) + r"\Z", re.DOTALL)  # names may contain newlines
 
 
 def matches_any(path: str, patterns: Iterable[str]) -> bool:
