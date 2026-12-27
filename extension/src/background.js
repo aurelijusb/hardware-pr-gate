@@ -8,8 +8,7 @@ import { CONFIG } from "./config.js";
 
 const pending = new Map(); // request id -> { resolve, tabId?, panelTabId? }
 const panelOpen = new Map(); // GitHub tab id -> Promise<boolean> (side panel opened)
-const panelQueue = []; // requests waiting for sidepanel.html to pick them up
-const panelWaiters = []; // sidepanel.html instances waiting for a request
+const panelRequests = new Map(); // GitHub tab id -> { request, taken } for that tab's side panel
 
 const b64u = (str) =>
   btoa(String.fromCharCode(...new TextEncoder().encode(str))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
@@ -35,6 +34,10 @@ async function headShaFromApi(repo, pr) {
 // Must run synchronously inside the click's user gesture (no await before it).
 function openPanel(tabId) {
   if (!CONFIG.sidePanel || !chrome.sidePanel?.open || tabId == null) return Promise.resolve(false);
+  // One panel per tab: it knows whose request to show, and close({ tabId })
+  // works on it (Chrome 145+ refuses to close a panel shared by all tabs).
+  // Not awaited: that would lose the user gesture open() needs.
+  chrome.sidePanel.setOptions({ tabId, path: `sidepanel.html?tab=${tabId}`, enabled: true }).catch(() => {});
   const p = chrome.sidePanel.open({ tabId }).then(() => true, () => false);
   panelOpen.set(tabId, p);
   return p;
@@ -43,19 +46,38 @@ function openPanel(tabId) {
 async function closePanel(tabId) {
   panelOpen.delete(tabId);
   try {
-    if (chrome.sidePanel?.close) return await chrome.sidePanel.close({ tabId });
-    // Older Chrome: disabling the panel for the tab closes it.
-    await chrome.sidePanel.setOptions({ tabId, enabled: false });
-    await chrome.sidePanel.setOptions({ tabId, enabled: true });
+    if (chrome.sidePanel.close) return await chrome.sidePanel.close({ tabId });
   } catch {
-    /* already closed */
+    /* fall through */
   }
+  // Older Chrome: disabling the panel for the tab closes it.
+  await chrome.sidePanel.setOptions({ tabId, enabled: false }).catch(() => {});
 }
 
-function toPanel(request) {
-  const waiter = panelWaiters.shift();
-  if (waiter) waiter(request);
-  else panelQueue.push(request);
+// The panel may still be loading (it asks when ready) or already be open (it
+// is told). It can ask again after a reload, so the request stays until done.
+function toPanel(tabId, request) {
+  const entry = { request, taken: false };
+  panelRequests.set(tabId, entry);
+  chrome.runtime.sendMessage({ type: "panel-request", tabId }).catch(() => {});
+  setTimeout(() => {
+    if (panelRequests.get(tabId) === entry && !entry.taken) panelToPopup(request.id);
+  }, 4000);
+}
+
+function forgetPanelRequest(id) {
+  for (const [tabId, e] of panelRequests) if (e.request.id === id) panelRequests.delete(tabId);
+}
+
+async function panelToPopup(id) {
+  const p = pending.get(id);
+  if (!p || p.panelTabId == null) return false;
+  const tabId = p.panelTabId;
+  p.panelTabId = undefined;
+  forgetPanelRequest(id);
+  await openPopup(p);
+  closePanel(tabId);
+  return true;
 }
 
 async function sign({ repo, pr, headSha, kid }, sender, via) {
@@ -80,16 +102,25 @@ async function sign({ repo, pr, headSha, kid }, sender, via) {
   const usePanel = via === "panel" || (ghTab != null && (await (panelOpen.get(ghTab) || Promise.resolve(false))));
   const entry = { panelTabId: usePanel ? ghTab : undefined, request, sender };
   if (usePanel) {
-    toPanel({ ...request, url: `${CONFIG.registerUrl}#sign=${b64u(JSON.stringify(request))}` });
-  } else {
-    await openPopup(entry);
+    // Only the newest request of a tab can be signed.
+    for (const [id, p] of pending) {
+      if (p.panelTabId !== ghTab) continue;
+      pending.delete(id);
+      p.resolve({ error: "Replaced by a newer signing request." });
+    }
   }
-  return await new Promise((resolve) => {
-    pending.set(request.id, { ...entry, resolve });
+  const result = new Promise((resolve) => {
+    entry.resolve = resolve;
+    pending.set(request.id, entry);
     setTimeout(() => {
-      if (pending.delete(request.id)) resolve({ error: "Timed out waiting for the security key." });
+      if (!pending.delete(request.id)) return;
+      forgetPanelRequest(request.id);
+      resolve({ error: "Timed out waiting for the security key." });
     }, 5 * 60 * 1000);
   });
+  if (usePanel) toPanel(ghTab, { ...request, url: `${CONFIG.registerUrl}#sign=${b64u(JSON.stringify(request))}` });
+  else await openPopup(entry);
+  return await result;
 }
 
 // Compact popup window (no tabs/toolbar) at the right edge of the PR window.
@@ -114,6 +145,7 @@ async function openPopup(entry) {
 
 chrome.tabs.onRemoved.addListener((tabId) => {
   panelOpen.delete(tabId);
+  panelRequests.delete(tabId);
   for (const [id, p] of pending) {
     if (p.tabId === tabId || p.panelTabId === tabId) {
       pending.delete(id);
@@ -143,27 +175,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       // ---- from sidepanel.html ----
       case "panel-fallback": {
         if (!fromExtensionPage(sender)) return { error: "wrong sender" };
-        const p = pending.get(msg.id);
-        if (!p) return { error: "unknown request" };
-        const panelTab = p.panelTabId;
-        p.panelTabId = undefined;
-        await openPopup(p);
-        if (panelTab != null) closePanel(panelTab);
-        return { ok: true };
+        return (await panelToPopup(msg.id)) ? { ok: true } : { error: "unknown request" };
       }
       case "panel-get-request": {
         if (!fromExtensionPage(sender)) return { error: "wrong sender" };
-        const queued = panelQueue.shift();
-        if (queued) return { request: queued };
-        return await new Promise((resolve) => {
-          const waiter = (request) => resolve({ request });
-          panelWaiters.push(waiter);
-          setTimeout(() => {
-            const i = panelWaiters.indexOf(waiter);
-            if (i >= 0) panelWaiters.splice(i, 1);
-            resolve({ request: null });
-          }, 60 * 1000);
-        });
+        const entry = panelRequests.get(msg.tabId);
+        if (entry) entry.taken = true;
+        return { request: entry?.request || null };
       }
       // ---- from content-register.js (only injected on CONFIG.registerUrl, also in frames) ----
       case "page-registered": {
@@ -182,11 +200,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         if (!p) return { error: "unknown request" };
         if (p.tabId != null && p.tabId !== sender.tab?.id) return { error: "unknown request" };
         pending.delete(msg.data.id);
+        forgetPanelRequest(msg.data.id);
         p.resolve(msg.data.error ? { error: msg.data.error } : { trailers: msg.data.trailers, payload: msg.data.payload });
         setTimeout(() => {
           if (p.windowId != null) chrome.windows.remove(p.windowId).catch(() => {});
           else if (p.tabId != null) chrome.tabs.remove(p.tabId).catch(() => {});
-          if (p.panelTabId != null) closePanel(p.panelTabId);
+          // Unless a new request already uses the panel.
+          if (p.panelTabId != null && !panelRequests.has(p.panelTabId)) closePanel(p.panelTabId);
         }, 1500);
         return { ok: true };
       }

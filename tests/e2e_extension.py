@@ -219,7 +219,8 @@ def main() -> int:
         cdp.eval(
             "window.__res = null; chrome.runtime.sendMessage({type:'sign', via:'panel', repo:%r, pr:9, headSha:%r})"
             ".then(r => window.__res = r)" % (REPO, HEAD), await_promise=False)
-        panel = cdp.call("Target.createTarget", {"url": f"chrome-extension://{ext_id}/sidepanel.html"}, session=False)["targetId"]
+        opts_tab = cdp.eval("chrome.tabs.getCurrent().then(t => t.id)")
+        panel = cdp.call("Target.createTarget", {"url": f"chrome-extension://{ext_id}/sidepanel.html?tab={opts_tab}"}, session=False)["targetId"]
         attach(cdp, panel)
         aid = add_authenticator()
         cdp.call("WebAuthn.addCredential", {"authenticatorId": aid, "credential": cred})
