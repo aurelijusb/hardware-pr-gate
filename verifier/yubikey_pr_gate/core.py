@@ -32,6 +32,10 @@ SIGNATURE_TRAILER = "Review-Signature"
 PUBLIC_KEY_TRAILER = "Review-Public-Key"
 TOKEN_TYP = "review+webauthn"
 
+STATEMENT_TRAILER = "Statement-Signature"
+STATEMENT_TYP = "statement+webauthn"
+STATEMENT_AUDIENCE = "yubikey-statement"
+
 FLAG_UP = 0x01  # user present (button touched)
 FLAG_UV = 0x04  # user verified (PIN / biometrics)
 
@@ -133,6 +137,10 @@ class Policy:
     protected_paths: list[str] = field(default_factory=lambda: ["**"])
     binding: str = "merge-parent"  # merge-parent | expected | none
     verify_merge_tree: bool = True
+    # Cross-origin assertions (sign page framed by the browser extension's
+    # side panel) are accepted only when the top-level origin is listed,
+    # e.g. "chrome-extension://lmeemanoeannmljafpkejdiehldjojdn".
+    allowed_top_origins: list[str] = field(default_factory=list)
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> "Policy":
@@ -252,12 +260,11 @@ class SignatureResult:
         }
 
 
-def verify_token(
-    token: str,
-    keys: dict[str, TrustedKey],
-    policy: Policy,
-    expected: Expected,
-) -> SignatureResult:
+def _verify_assertion(token: str, keys: dict[str, TrustedKey], policy: Policy, typ: str) -> SignatureResult:
+    """Everything except the payload's meaning: trusted key, origin, touch, signature.
+
+    ``ok`` is left False; the caller sets it after checking the payload.
+    """
     errors: list[str] = []
     try:
         t = parse_token(token)
@@ -270,7 +277,7 @@ def verify_token(
 
     if t.header.get("alg") != "ES256":
         errors.append(f"unsupported alg {t.header.get('alg')!r}")
-    if t.header.get("typ") != TOKEN_TYP:
+    if t.header.get("typ") != typ:
         errors.append(f"unexpected typ {t.header.get('typ')!r}")
     if key is None:
         errors.append(f"key {kid!r} is not in the trusted key list")
@@ -285,8 +292,11 @@ def verify_token(
         errors.append("clientData.challenge does not match header/payload")
     if cd.get("origin") not in key.origins:
         errors.append(f"origin {cd.get('origin')!r} is not allowed for this key")
-    if cd.get("crossOrigin") is True:
-        errors.append("cross-origin assertions are not accepted")
+    if cd.get("crossOrigin") is True and cd.get("topOrigin") not in policy.allowed_top_origins:
+        errors.append(
+            f"cross-origin assertion (framed by {cd.get('topOrigin')!r}) is not allowed; "
+            "add it to policy allowed_top_origins"
+        )
 
     # --- Authenticator data ---------------------------------------------------
     ad = t.authenticator_data
@@ -311,9 +321,30 @@ def verify_token(
             errors.append("signature is invalid")
     except ValueError as exc:
         errors.append(f"malformed signature: {exc}")
+    return result
 
-    # --- Payload semantics ------------------------------------------------------
-    p = t.payload
+
+def _check_age(iat: Any, ref_time: int, max_age: int | None, skew: int) -> list[str]:
+    if not isinstance(iat, int) or isinstance(iat, bool):
+        return ["iat missing"]
+    errors = []
+    if iat > ref_time + skew:
+        errors.append("signature issued after the commit / in the future")
+    if max_age is not None and ref_time - iat > max_age:
+        errors.append(f"signature older than {max_age}s")
+    return errors
+
+
+def verify_token(
+    token: str,
+    keys: dict[str, TrustedKey],
+    policy: Policy,
+    expected: Expected,
+) -> SignatureResult:
+    result = _verify_assertion(token, keys, policy, TOKEN_TYP)
+    errors, p = result.errors, result.payload
+    if result.reviewer is None:  # malformed or untrusted: nothing more to say
+        return result
     if p.get("aud") != policy.audience:
         errors.append(f"aud {p.get('aud')!r} != {policy.audience!r}")
     if p.get("decision") != "approve":
@@ -328,16 +359,49 @@ def verify_token(
             errors.append(f"head_sha {p.get('head_sha')!r} != {expected.head_sha}")
     elif policy.binding != "none":
         errors.append("no expected head SHA to bind the signature to")
-    iat = p.get("iat")
     ref_time = expected.commit_time if expected.commit_time is not None else int(time.time())
-    if not isinstance(iat, int):
-        errors.append("iat missing")
-    else:
-        if iat > ref_time + policy.clock_skew_seconds:
-            errors.append("signature issued after the commit / in the future")
-        if policy.max_age_seconds is not None and ref_time - iat > policy.max_age_seconds:
-            errors.append(f"signature older than {policy.max_age_seconds}s at commit time")
+    errors.extend(_check_age(p.get("iat"), ref_time, policy.max_age_seconds, policy.clock_skew_seconds))
 
+    result.ok = not errors
+    return result
+
+
+def normalize_text(text: str) -> str:
+    """Survive copy/paste: LF line ends, no surrounding whitespace."""
+    return text.replace("\r\n", "\n").replace("\r", "\n").strip(" \t\n")
+
+
+def verify_statement(
+    message: str,
+    keys: dict[str, TrustedKey],
+    policy: Policy,
+    expected_text: str | None = None,
+    max_age_seconds: int | None = 3600,
+    now: int | None = None,
+) -> SignatureResult:
+    """Verify a signed decision about free text (sign app, "Text" tab).
+
+    The signed text is inside the token; the copy above the trailer is only for
+    humans. Rely on ``payload["text"]`` and ``payload["decision"]``, or pass
+    ``expected_text``. ``ok`` means "a trusted person signed exactly this
+    payload": a signed "reject" is ok too, so callers must check the decision.
+    """
+    tokens = extract_trailers(message, STATEMENT_TRAILER)
+    if len(tokens) != 1:
+        return SignatureResult(False, None, None, [f"expected one {STATEMENT_TRAILER} line, found {len(tokens)}"], {})
+    result = _verify_assertion(tokens[0], keys, policy, STATEMENT_TYP)
+    if result.reviewer is None:
+        return result
+    errors, p = result.errors, result.payload
+    if p.get("aud") != STATEMENT_AUDIENCE:
+        errors.append(f"aud {p.get('aud')!r} != {STATEMENT_AUDIENCE!r}")
+    if p.get("decision") not in ("approve", "reject"):
+        errors.append(f"decision is {p.get('decision')!r}, expected 'approve' or 'reject'")
+    if not isinstance(p.get("text"), str) or not p["text"]:
+        errors.append("signed text missing")
+    elif expected_text is not None and p["text"] != normalize_text(expected_text):
+        errors.append("signed text differs from the expected text")
+    errors.extend(_check_age(p.get("iat"), int(time.time()) if now is None else now, max_age_seconds, policy.clock_skew_seconds))
     result.ok = not errors
     return result
 
@@ -403,7 +467,7 @@ def _glob_to_regex(pattern: str) -> re.Pattern[str]:
         else:
             out.append(re.escape(c))
             i += 1
-    return re.compile("".join(out) + r"\Z")
+    return re.compile("".join(out) + r"\Z", re.DOTALL)  # names may contain newlines
 
 
 def matches_any(path: str, patterns: Iterable[str]) -> bool:

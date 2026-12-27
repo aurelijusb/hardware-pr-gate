@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>YubiKey PR Gate</title>
+<style>
+  :root { color-scheme: light dark; }
+  html, body { margin: 0; height: 100%; }
+  body { font: 13px/1.45 system-ui, sans-serif; display: flex; flex-direction: column; }
+  #wait { padding: 16px; color: #6e7781; }
+  iframe { flex: 1; width: 100%; border: 0; }
+</style>
+</head>
+<body>
+  <div id="wait">🔑 Waiting for a signing request from the pull request page…</div>
+  <iframe id="sign" hidden allow="publickey-credentials-get" referrerpolicy="no-referrer"></iframe>
+  <script src="sidepanel.js" type="module"></script>
+</body>
+</html>

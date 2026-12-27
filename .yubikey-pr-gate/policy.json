@@ -13,5 +13,8 @@
     "register-page/**",
     "config/**",
     "pyproject.toml"
+  ],
+  "allowed_top_origins": [
+    "chrome-extension://lmeemanoeannmljafpkejdiehldjojdn"
   ]
 }

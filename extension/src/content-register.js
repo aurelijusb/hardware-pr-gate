@@ -13,3 +13,8 @@ window.addEventListener("message", (ev) => {
   });
 });
 document.documentElement.dataset.ypgExtension = "1";
+// Tell the side panel that the framed sign page really loaded (a CSP that
+// forbids framing would leave it blank; the panel then falls back to a popup).
+if (window.top !== window && location.hash.startsWith("#sign=")) {
+  chrome.runtime.sendMessage({ type: "frame-ready" }).catch(() => {});
+}

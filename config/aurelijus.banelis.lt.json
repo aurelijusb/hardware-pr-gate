@@ -3,6 +3,9 @@
   "registerUrl": "https://aurelijus.banelis.lt/tools/yubikey-pr-register/",
   "audience": "yubikey-pr-gate",
   "userVerification": "discouraged",
-  "githubOrigins": ["https://github.com"],
-  "githubApi": "https://api.github.com"
+  "githubOrigins": [
+    "https://github.com"
+  ],
+  "githubApi": "https://api.github.com",
+  "manifestKey": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAnYirIs1jAIxySlosbOyFe1Lv0QwnHqLhsOu1Nl25nmayIMWwCUrimGNqpU0TMQN8cUy7UnGGaUFEDMFaw+yWzzl/fNeO4af8N/xXdzJVVwP6IL0DnHe06nbHk3vg1XUAve9z3UyX4Q/lHq24j44/tXCfDX5RdGfx+oMCUvYDNXvNh1TqAw4DmDgzPVhAWIkITRI0cMsUMiXGelmDUTJeUlfShf4Ujh3SXk2J/xzR5Kz+Vug8MTdIFQ7u6j1dJJY/k9A5Qvwev2BKrDHrQ0H060OjkQTLYu6+z67pw4VQNjnv3cCde1Z7/Yc/OY2PUmBh1doR94Y9NMbJPkr3S9miSwIDAQAB"
 }

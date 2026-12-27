@@ -13,6 +13,7 @@ button the human would), and verifies the returned trailers.
 from __future__ import annotations
 
 import argparse
+import os
 import json
 import shutil
 import subprocess
@@ -32,6 +33,7 @@ from yubikey_pr_gate.core import Expected, Policy, load_trusted_keys, verify_mes
 
 REPO = "aurelijusb/youbikey-pr-gate"
 HEAD = "c0ffee0551e6c45244adef2d17ded952746f087c"
+HEAD8 = "8badf00d51e6c45244adef2d17ded952746f087c"
 
 
 def attach(cdp: eb.Cdp, target_id: str) -> None:
@@ -57,19 +59,58 @@ def main() -> int:
     site = work / "site"
     (site / "tools").mkdir(parents=True)
     shutil.copy(ROOT / "register-page" / "index.html", site / "tools" / "index.html")
-    # Minimal stand-in for a GitHub PR page with the classic merge form fields.
+    # Mock 1 (PR #7): classic merge form (named textarea, hidden head_sha input).
     pr_dir = site / REPO / "pull" / "7"
     pr_dir.mkdir(parents=True)
     (pr_dir / "index.html").write_text(
         f'<!doctype html><title>PR</title><form><input type="hidden" name="head_sha" value="{HEAD}">'
         '<textarea name="commit_message" id="merge_message_field">Do the thing</textarea></form>'
     )
-    srv, port = eb.serve(site)
+    (pr_dir / "commits").mkdir()
+    (pr_dir / "commits" / "index.html").write_text(
+        '<script type="application/json" data-target="react-app.embeddedData">'
+        f'{{"payload":{{"pullRequestsCommitsRoute":{{"headSha":"{HEAD}"}}}}}}</script>'
+    )
+    # Mock 2 (PR #8): current React UI, markup copied from GitHub's
+    # "Confirm merge" dialog (Primer FormControl/TextInput wrappers, textarea
+    # identified only by <label for> "Extended description"). It is rendered
+    # only after "Merge pull request" is clicked; the head SHA is only in
+    # embedded JSON.
+    dialog = (
+        '<div role="dialog" aria-labelledby="_r_91_" aria-modal="true" data-component="Dialog">'
+        '<h1 id="_r_91_">Confirm merge</h1><div data-component="Dialog.Body"><div>'
+        '<div data-has-label="" data-component="FormControl"><label for="_r_95_" id="_r_95_-label">Commit message</label>'
+        '<span data-component="TextInput"><input id="_r_95_" type="text" value="Merge pull request #8 from x/y"></span></div>'
+        '<div data-has-label="" data-component="FormControl"><label for="_r_9b_" id="_r_9b_-label">Extended description</label>'
+        '<span data-component="TextInput"><textarea data-component="Textarea" rows="7" cols="30" '
+        'placeholder="Add an optional extended description…" id="_r_9b_" aria-describedby="">Second PR</textarea></span></div>'
+        '<button type="button" data-telemetry-action="pull_requests.merge.confirm_merge">Confirm merge</button>'
+        '</div></div></div>'
+    )
+    pr8 = site / REPO / "pull" / "8"
+    pr8.mkdir(parents=True)
+    (pr8 / "index.html").write_text(
+        "<!doctype html><title>PR 8</title>"
+        f'<script type="application/json" data-target="react-app.embeddedData">{{"payload":{{"pullRequestsConversationsRoute":{{"pullRequest":{{"headSha":"{HEAD8}"}}}}}}}}</script>'
+        '<button id="merge">Merge pull request</button><div id="root"></div>'
+        f"<script>const DIALOG = {json.dumps(dialog)};"
+        "document.getElementById('merge').onclick = () => { document.getElementById('root').innerHTML = DIALOG; };</script>"
+    )
+    # Same fixed manifest key as production, so the extension id (and the
+    # CSP frame-ancestors that lets the side panel frame the page) is known.
+    manifest_key = json.loads((ROOT / "config" / "aurelijus.banelis.lt.json").read_text())["manifestKey"]
+    ext_origin = f"chrome-extension://{ext_build.extension_id(manifest_key)}"
+    # YPG_PANEL_BLOCKED=1: serve the page with frame-ancestors 'none' (like a
+    # site that hasn't allowed the extension yet): the side panel must fall
+    # back to a popup window.
+    blocked = os.environ.get("YPG_PANEL_BLOCKED") == "1"
+    srv, port = eb.serve(site, frame_ancestors=None if blocked else [ext_origin])
     origin = f"http://localhost:{port}"
     register_url = f"{origin}/tools/"
     cfg_path = work / "cfg.json"
     cfg_path.write_text(json.dumps({
         "registerUrl": register_url, "githubOrigins": [origin], "githubApi": f"{origin}/no-api",
+        "manifestKey": manifest_key,
     }))
     ext_dir = ext_build.build(ext_build.load_config(cfg_path), work / "dist", "0.0.1")
 
@@ -84,6 +125,7 @@ def main() -> int:
     try:
         ext_id = cdp.call("Extensions.loadUnpacked", {"path": str(ext_dir)}, session=False)["id"]
         print("extension loaded:", ext_id)
+        assert f"chrome-extension://{ext_id}" == ext_origin, (ext_id, ext_origin)
 
         # The virtual authenticator must exist on every page target that calls WebAuthn.
         def add_authenticator():
@@ -112,34 +154,104 @@ def main() -> int:
         stored = cdp.eval("chrome.storage.local.get('keys').then(r => r.keys.map(k => k.kid))")
         assert stored == [entry["kid"]], stored
 
-        # 2b. On the (mock) PR page, the content script adds the button; click it.
+        def approve_in_sign_tab(expect_repo: str, expect_head: str) -> None:
+            """The extension opened the sign tab: act as the human."""
+            seen = {t["targetId"] for t in done_tabs}
+            tab = find_target(cdp, lambda t: t["type"] == "page" and "#sign=" in t["url"] and t["targetId"] not in seen)
+            done_tabs.append(tab)
+            attach(cdp, tab["targetId"])
+            cdp.call("Page.enable")
+            aid = add_authenticator()
+            cdp.call("WebAuthn.addCredential", {"authenticatorId": aid, "credential": cred})
+            cdp.wait_for("document.readyState === 'complete' && !document.getElementById('sign').hidden")
+            shown = cdp.eval("document.getElementById('sign-table').innerText")
+            assert expect_repo in shown and expect_head in shown, shown
+            cdp.eval("document.getElementById('btn-sign').click()")
+
+        done_tabs: list[dict] = []
+        keys = load_trusted_keys({"keys": [entry]})
+        ok = True
+
+        # 3a. Classic page: the inline button sits right below the message box.
         gh = cdp.call("Target.createTarget", {"url": f"{origin}/{REPO}/pull/7/"}, session=False)["targetId"]
         attach(cdp, gh)
+        cdp.wait_for("!!document.querySelector('#merge_message_field + .ypg-inline-sign') && !!document.getElementById('ypg-sign-btn')")
+        cdp.eval("document.querySelector('.ypg-inline-sign').click()")
+        approve_in_sign_tab(REPO, HEAD)
+        attach(cdp, gh)
+        body = cdp.wait_for("(v => v.includes('Review-Signature:') && v)(document.getElementById('merge_message_field').value)", timeout=20)
+        res = verify_message(f"Merge pull request #7\n\n{body}\n", keys, Policy(), Expected(repository=REPO, head_sha=HEAD))
+        print("classic inline button:", res.ok, res.errors)
+        ok &= res.ok
+
+        # 3b. New UI: sign *before* the dialog exists, then open it. The
+        # signature must be inserted into "Extended description" automatically.
+        gh8 = cdp.call("Target.createTarget", {"url": f"{origin}/{REPO}/pull/8/"}, session=False)["targetId"]
+        attach(cdp, gh8)
         cdp.wait_for("!!document.getElementById('ypg-sign-btn')")
         cdp.eval("document.getElementById('ypg-sign-btn').click()")
+        approve_in_sign_tab(REPO, HEAD8)
+        attach(cdp, gh8)
+        cdp.wait_for("!!sessionStorage.getItem('ypg:pending:%s#8')" % REPO, timeout=20)
+        cdp.eval("document.getElementById('merge').click()")
+        body8 = cdp.wait_for(
+            "(t => t && t.value.includes('Review-Signature:') && t.value)(document.querySelector('[role=dialog] textarea'))", timeout=10)
+        assert body8.startswith("Second PR"), body8[:40]
+        assert cdp.eval("!!document.querySelector('[role=dialog] [data-component=FormControl] + .ypg-inline-sign')"), "inline button missing in dialog"
+        res8 = verify_message(f"Merge pull request #8\n\n{body8}\n", keys, Policy(), Expected(repository=REPO, head_sha=HEAD8))
+        print("new UI dialog auto-fill:", res8.ok, res8.errors)
+        print("extended description:\n" + "\n".join(l[:100] for l in body8.splitlines()))
+        ok &= res8.ok
 
-        # 3. The extension opened the sign tab: act as the human.
-        sign_tab = find_target(cdp, lambda t: t["type"] == "page" and "#sign=" in t["url"])
-        attach(cdp, sign_tab["targetId"])
-        cdp.call("Page.enable")
+        # 3c. Re-opening the dialog must not duplicate the signature.
+        cdp.eval("document.getElementById('merge').click()")
+        sig_count = "document.querySelector('[role=dialog] textarea').value.split('Review-Signature:').length - 1"
+        cdp.wait_for(f"({sig_count}) >= 1", timeout=10)
+        time.sleep(2.5)  # background-tab timers run ~1/s: give a duplicate time to appear
+        count = cdp.eval(sig_count)
+        print("signatures after re-open:", count)
+        ok &= count == 1
+
+        # 4. Side panel: sidepanel.html frames the sign page (cross-origin
+        # WebAuthn). Headless Chrome has no side panel UI, so open the panel
+        # page as a tab; the request is routed to it with via:"panel".
+        attach(cdp, opts)
+        cdp.eval(
+            "window.__res = null; chrome.runtime.sendMessage({type:'sign', via:'panel', repo:%r, pr:9, headSha:%r})"
+            ".then(r => window.__res = r)" % (REPO, HEAD), await_promise=False)
+        panel = cdp.call("Target.createTarget", {"url": f"chrome-extension://{ext_id}/sidepanel.html"}, session=False)["targetId"]
+        attach(cdp, panel)
         aid = add_authenticator()
         cdp.call("WebAuthn.addCredential", {"authenticatorId": aid, "credential": cred})
-        cdp.wait_for("document.readyState === 'complete' && !document.getElementById('sign').hidden")
-        shown = cdp.eval("document.getElementById('sign-table').innerText")
-        assert REPO in shown and HEAD in shown, shown
+        if blocked:
+            popup = find_target(cdp, lambda t: t["type"] == "page" and "#sign=" in t["url"]
+                                and t["targetId"] not in {d["targetId"] for d in done_tabs}, timeout=15)
+            done_tabs.append(popup)
+            attach(cdp, popup["targetId"])
+            aid = add_authenticator()
+            cdp.call("WebAuthn.addCredential", {"authenticatorId": aid, "credential": cred})
+            cdp.wait_for("document.readyState === 'complete' && !document.getElementById('sign').hidden && !document.body.classList.contains('embedded')")
+            print("side panel blocked by CSP -> fell back to popup window")
+        else:
+            frame = find_target(cdp, lambda t: t["type"] == "iframe" and "#sign=" in t["url"])
+            attach(cdp, frame["targetId"])
+            cdp.wait_for("document.readyState === 'complete' && !document.getElementById('sign').hidden && document.body.classList.contains('embedded')")
         cdp.eval("document.getElementById('btn-sign').click()")
+        attach(cdp, opts)
+        res9 = cdp.wait_for("window.__res", timeout=20)
+        assert "trailers" in res9, res9
+        m9 = f"Merge pull request #9\n\n{res9['trailers']}\n"
+        strict = verify_message(m9, keys, Policy(), Expected(repository=REPO, head_sha=HEAD))
+        allowed = verify_message(m9, keys, Policy(allowed_top_origins=[ext_origin]), Expected(repository=REPO, head_sha=HEAD))
+        if blocked:  # popup = top-level, not cross-origin: valid without allowed_top_origins
+            print("popup fallback signature valid:", strict.ok)
+            ok &= strict.ok
+        else:
+            print("side panel: rejected without allowed_top_origins:", not strict.ok, "| accepted with it:", allowed.ok)
+            ok &= (not strict.ok) and allowed.ok
 
-        attach(cdp, gh)
-        body = cdp.wait_for(
-            "(v => v.includes('Review-Signature:') && v)(document.getElementById('merge_message_field').value)", timeout=20
-        )
-        print("merge message after extension:\n" + "\n".join(l[:100] for l in body.splitlines()))
-
-        message = f"Merge pull request #7 from x/y\n\n{body}\n"
-        result = verify_message(message, load_trusted_keys({"keys": [entry]}), Policy(), Expected(repository=REPO, head_sha=HEAD))
-        print("verify:", result.ok, result.reviewers, result.errors)
-        print("EXTENSION E2E PASSED" if result.ok else "EXTENSION E2E FAILED")
-        return 0 if result.ok else 1
+        print("EXTENSION E2E PASSED" if ok else "EXTENSION E2E FAILED")
+        return 0 if ok else 1
     finally:
         cdp.close()
         srv.shutdown()

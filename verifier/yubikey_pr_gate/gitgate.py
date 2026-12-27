@@ -26,7 +26,7 @@ ConfigLoader = Callable[[str | None], tuple[dict[str, TrustedKey], Policy]]
 
 def git(*args: str, cwd: str | None = None) -> str:
     return subprocess.run(
-        ["git", *args], cwd=cwd, check=True, capture_output=True, text=True
+        ["git", *args], cwd=cwd, check=True, capture_output=True, encoding="utf-8", errors="replace"
     ).stdout
 
 
@@ -53,11 +53,13 @@ class CommitResult:
 
 
 def changed_files(sha: str, parent: str | None, cwd: str | None = None) -> list[str]:
+    # -z: without it git quotes names with non-ASCII or control characters
+    # ("static/js/\\304\\205.js"), and they would escape protected_paths.
     if parent is None:
-        out = git("ls-tree", "-r", "--name-only", sha, cwd=cwd)
+        out = git("ls-tree", "-r", "-z", "--name-only", sha, cwd=cwd)
     else:
-        out = git("diff", "--name-only", "--no-renames", parent, sha, cwd=cwd)
-    return [line for line in out.splitlines() if line]
+        out = git("diff", "-z", "--name-only", "--no-renames", parent, sha, cwd=cwd)
+    return [name for name in out.split("\0") if name]
 
 
 def git_config_loader(keys_path: str, policy_path: str, cwd: str | None = None) -> ConfigLoader:

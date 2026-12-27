@@ -11,6 +11,7 @@ from typing import Any
 from .core import (
     PUBLIC_KEY_TRAILER,
     SIGNATURE_TRAILER,
+    STATEMENT_TRAILER,
     Expected,
     GateError,
     Policy,
@@ -18,6 +19,7 @@ from .core import (
     extract_trailers,
     load_trusted_keys,
     verify_message,
+    verify_statement,
 )
 from .gitgate import adoption_range, gate_range, git_config_loader, verify_commit
 
@@ -89,6 +91,11 @@ def main(argv: list[str] | None = None) -> int:
         "(the whole protected history; needs a full clone)",
     )
 
+    t = sub.add_parser("verify-statement", help="verify a signed text decision; exit 0 only for a valid signed approval")
+    t.add_argument("file", nargs="?", default="-")
+    t.add_argument("--text-file", help="the exact text that was sent for signing; the signed text must equal it")
+    t.add_argument("--max-age", type=int, default=3600, metavar="SECONDS", help="default: 3600")
+
     i = sub.add_parser("inspect", help="decode Review-* trailers without verifying")
     i.add_argument("file", nargs="?", default="-")
 
@@ -98,7 +105,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "inspect":
         msg = sys.stdin.read() if args.file == "-" else open(args.file, encoding="utf-8").read()
         out = []
-        for tok in extract_trailers(msg, SIGNATURE_TRAILER):
+        for tok in extract_trailers(msg, SIGNATURE_TRAILER) + extract_trailers(msg, STATEMENT_TRAILER):
             parts = tok.split(".")
             entry: dict[str, Any] = {"parts": len(parts)}
             try:
@@ -114,7 +121,7 @@ def main(argv: list[str] | None = None) -> int:
 
     loader = None
     keys = policy = None
-    if args.cmd != "verify-message" and args.config_source == "git":
+    if args.cmd not in ("verify-message", "verify-statement") and args.config_source == "git":
         loader = git_config_loader(args.keys, args.policy)
     else:
         try:
@@ -130,6 +137,16 @@ def main(argv: list[str] | None = None) -> int:
         status = "APPROVED" if res.ok else "REJECTED"
         _print(res.to_dict(), args.json, f"{status}: reviewers={res.reviewers}\n{_fmt_sigs(res.signatures)}\n" + "\n".join(res.errors))
         return 0 if res.ok else 1
+
+    if args.cmd == "verify-statement":
+        msg = sys.stdin.read() if args.file == "-" else open(args.file, encoding="utf-8").read()
+        want = open(args.text_file, encoding="utf-8").read() if args.text_file else None
+        st = verify_statement(msg, keys, policy, want, args.max_age)
+        decision = st.payload.get("decision")
+        head = f"{'APPROVED' if decision == 'approve' else 'REJECTED'} by {st.reviewer}" if st.ok else "NOT VALID"
+        human = "\n".join([head, *(f"  - {e}" for e in st.errors), *(["", str(st.payload["text"])] if st.ok else [])])
+        _print(st.to_dict(), args.json, human)
+        return 0 if st.ok and decision == "approve" else 1
 
     if args.cmd == "verify-commit":
         r = verify_commit(

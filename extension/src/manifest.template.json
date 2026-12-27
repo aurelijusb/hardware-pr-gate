@@ -6,7 +6,8 @@
   "minimum_chrome_version": "116",
   "permissions": [
     "storage",
-    "clipboardWrite"
+    "clipboardWrite",
+    "sidePanel"
   ],
   "host_permissions": "__HOST_PERMISSIONS__",
   "background": {
@@ -35,7 +36,8 @@
       "js": [
         "content-register.js"
       ],
-      "run_at": "document_start"
+      "run_at": "document_start",
+      "all_frames": true
     }
   ],
   "icons": {
@@ -43,5 +45,8 @@
     "32": "icons/icon32.png",
     "48": "icons/icon48.png",
     "128": "icons/icon128.png"
+  },
+  "side_panel": {
+    "default_path": "sidepanel.html"
   }
 }

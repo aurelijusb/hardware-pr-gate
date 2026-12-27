@@ -24,6 +24,9 @@
   .status.ok { border-left: 4px solid var(--ok); } .status.bad { border-left: 4px solid var(--bad); }
   .muted { color: var(--muted); font-size: .9em; }
   .how { margin-top: 2rem; }
+  body.embedded { margin: 0 auto; padding: 12px; }
+  body.embedded > p.muted:first-of-type, body.embedded details { display: none; }
+  body.embedded h1 { font-size: 1.1rem; margin: 0 0 .5rem; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -96,6 +99,8 @@
   const enc = new TextEncoder();
   const $ = (id) => document.getElementById(id);
   const rpId = location.hostname;
+  // Inside the extension's side panel: compact layout.
+  if (window.top !== window) document.body.classList.add("embedded");
   $("rp").textContent = rpId;
   $("rp-ext").textContent = rpId;
 

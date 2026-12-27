@@ -22,3 +22,5 @@ jobs:
         run: |
           python tests/e2e_browser.py --chrome "$(which google-chrome || which chromium)"
           python tests/e2e_extension.py --chrome "$(which google-chrome || which chromium)"
+          python tests/e2e_sign_app.py --chrome "$(which google-chrome || which chromium)"
+          YPG_PANEL_BLOCKED=1 python tests/e2e_extension.py --chrome "$(which google-chrome || which chromium)"
