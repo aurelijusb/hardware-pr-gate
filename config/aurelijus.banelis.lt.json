@@ -1,5 +1,5 @@
 {
-  "name": "YubiKey PR Gate (aurelijus.banelis.lt)",
+  "name": "Hardware PR Gate",
   "registerUrl": "https://aurelijus.banelis.lt/tools/yubikey-pr-register/",
   "audience": "yubikey-pr-gate",
   "userVerification": "discouraged",

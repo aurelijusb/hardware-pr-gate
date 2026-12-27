@@ -69,36 +69,29 @@ Without the CWS_* settings, the publish step skips with a notice.
 
 ## Store texts
 
-**Name:** YubiKey PR Gate (aurelijus.banelis.lt)
+**Name:** Hardware PR Gate (from the package: `name` in `config/*.json`)
 
-**Summary (132 chars max):** Approve GitHub pull requests with a YubiKey
-touch: signs the PR head and adds the signature to the merge commit.
+**Summary (132 chars max, from the package: `manifest.template.json`):**
+Approve GitHub pull requests by touching a hardware security key. Adds the
+signature to the merge commit. Supports YubiKey.
 
 **Description:**
 
 > Hardware-backed human approval for pull requests.
 >
-> AI agents and bots can write code and open pull requests. High-risk changes
-> should still be approved by a person who physically touched a security key.
-> YubiKey PR Gate adds a "Sign with YubiKey" button to GitHub pull
-> request pages. When you click it, you see what you are approving (repository,
-> PR number, head commit) and touch your security key. A WebAuthn signature
-> over exactly that commit is then added to the merge commit message as a
-> `Review-Signature` trailer.
+> AI agents and bots can write code and open pull requests. High-risk changes should still be approved by a person who physically touched a security key. Hardware PR Gate adds a signing button to GitHub pull request pages. When you click it, you see what you are approving (repository, PR number, head commit) and touch your security key. A WebAuthn signature over exactly that commit is then added to the merge commit message as a Review-Signature trailer.
 >
-> CI (GitHub Actions, CircleCI) or an AWS Lambda runs the open-source verifier
-> before deploying. It checks the signature, the physical-touch flag, the
-> trusted key list and that the signed commit is the one that was merged.
-> Several reviewers can co-sign one merge.
+> CI (GitHub Actions, CircleCI) or an AWS Lambda runs the open-source verifier before deploying. It checks the signature, the physical-touch flag, the trusted key list and that the signed commit is the one that was merged. Several reviewers can co-sign one merge.
 >
-> - Works with any FIDO2/U2F security key (YubiKey and others)
+> Currently supported: YubiKey. Other FIDO2 security keys use the same standard (WebAuthn ES256) but have not been tested.
+>
 > - Private keys never leave the security key
-> - No servers, no accounts, no tracking: keys and settings stay on your
->   computer
+> - No backend, no accounts, no tracking: keys and settings stay on your computer
 > - Signatures live in plain git history and can be verified offline
 >
-> Built for https://aurelijus.banelis.lt/tools/yubikey-pr-register/.
-> Source and verifier: https://github.com/aurelijusb/youbikey-pr-gate
+> Built for https://aurelijus.banelis.lt/tools/yubikey-pr-register/. Source and verifier: https://github.com/aurelijusb/hardware-pr-gate
+>
+> Independent project, not affiliated with or endorsed by Yubico or GitHub.
 
 **Category:** Developer Tools · **Language:** English
 

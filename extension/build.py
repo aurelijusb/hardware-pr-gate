@@ -44,7 +44,7 @@ def load_config(path: Path) -> dict:
     cfg.setdefault("userVerification", "discouraged")
     cfg.setdefault("githubOrigins", ["https://github.com"])
     cfg.setdefault("githubApi", "https://api.github.com")
-    cfg.setdefault("name", f"YubiKey PR Gate ({url.hostname})")
+    cfg.setdefault("name", f"Hardware PR Gate ({url.hostname})")
     return cfg
 
 
