@@ -45,12 +45,13 @@ signature only counts if its key is in a repository's `trusted-keys.json`.
    7 days. Set the consent screen to *In production*. Verification isn't
    needed for personal use.
 
-6. **Side panel for the store build.** The store assigns its own extension ID
-   (unpacked builds use the fixed `manifestKey` ID
-   `lmeemanoeannmljafpkejdiehldjojdn`). Add `chrome-extension://<store id>` to
-   the register page's `frame-ancestors` (`print-csp.py --frame-ancestors …`)
-   and to every repository's `policy.json` `allowed_top_origins`. Until then
-   the store build signs in a popup window instead.
+6. **Side panel for the store build.** The store assigned the ID
+   `mfplfaeilkomjdokemnkkgmdbchohbek`; unpacked builds use the fixed
+   `manifestKey` ID `lmeemanoeannmljafpkejdiehldjojdn`. Both must be in the
+   register page's `frame-ancestors` (`print-csp.py --frame-ancestors …`) and in
+   every repository's `policy.json` `allowed_top_origins`. Without the first,
+   signing falls back to a popup window; without the second, side panel
+   signatures are rejected.
 
 ## Releasing an update
 

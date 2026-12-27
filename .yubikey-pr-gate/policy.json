@@ -11,10 +11,12 @@
     "verifier/**",
     "extension/**",
     "register-page/**",
+    "sign-app/**",
     "config/**",
     "pyproject.toml"
   ],
   "allowed_top_origins": [
-    "chrome-extension://lmeemanoeannmljafpkejdiehldjojdn"
+    "chrome-extension://lmeemanoeannmljafpkejdiehldjojdn",
+    "chrome-extension://mfplfaeilkomjdokemnkkgmdbchohbek"
   ]
 }
