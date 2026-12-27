@@ -75,6 +75,7 @@ instead of calling WebAuthn itself.
 python3 -m unittest discover -s tests  # 25 tests
 python3 tests/e2e_browser.py           # real page + Chrome virtual authenticator + verifier
 python3 tests/e2e_sign_app.py          # phone web app + virtual NFC key + verifier
+xvfb-run -a python3 tests/e2e_side_panel.py  # several PRs in Chrome's real side panel
 python3 tests/e2e_extension.py         # built extension + page + mock PR page + verifier
 ```
 
