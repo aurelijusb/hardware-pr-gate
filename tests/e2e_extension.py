@@ -154,6 +154,40 @@ def main() -> int:
         stored = cdp.eval("chrome.storage.local.get('keys').then(r => r.keys.map(k => k.kid))")
         assert stored == [entry["kid"]], stored
 
+        # 2b. Export the configuration, forget the key, import it again.
+        cdp.eval("URL.createObjectURL = (b) => { b.text().then(t => window.__export = t); return 'about:blank#'; };"
+                 "HTMLAnchorElement.prototype.click = function () { window.__name = this.download; };"
+                 "document.getElementById('btn-export').click()")
+        exported = cdp.wait_for("window.__export")
+        assert json.loads(exported) == {"keys": [entry]}, exported
+        assert cdp.eval("window.__name") == "hardware-pr-gate.json"
+        node = cdp.call("DOM.getDocument")["root"]["nodeId"]
+        node = cdp.call("DOM.querySelector", {"nodeId": node, "selector": "#import-file"})["nodeId"]
+
+        def import_file(content: str) -> tuple[str, list[str]]:
+            f = work / "import.json"
+            f.write_text(content)
+            cdp.eval("document.getElementById('status').textContent = ''")
+            cdp.call("DOM.setFileInputFiles", {"nodeId": node, "files": [str(f)]})
+            text = cdp.wait_for("document.getElementById('status').textContent")
+            return text, cdp.eval("chrome.storage.local.get('keys').then(r => (r.keys || []).map(k => k.kid))")
+
+        cdp.eval("chrome.storage.local.set({ keys: [] })")
+        for bad in ("{", '{"keys": []}', json.dumps({**entry, "rp_id": "example.com"}), json.dumps({**entry, "kid": "x"}),
+                    json.dumps({"keys": [entry, {"reviewer": "x"}]})):
+            text, kids = import_file(bad)
+            assert "Imported" not in text and kids == [], (bad[:60], text, kids)
+        assert import_file(exported) == ("Imported 1 key.", [entry["kid"]])
+        assert import_file(exported) == ("Imported 1 key.", [entry["kid"]]), "duplicate key"
+        # Two keys: the last one signs, and "Use for signing" changes that.
+        cdp.eval("chrome.storage.local.get('keys').then(r => chrome.storage.local.set({ keys: [...r.keys, { ...r.keys[0], kid: 'other' }] }))")
+        cdp.wait_for("document.querySelectorAll('.key').length === 2")
+        cdp.eval("[...document.querySelectorAll('button')].find(b => b.textContent === 'Use for signing').click()")
+        cdp.wait_for(f"document.querySelectorAll('.key')[1]?.textContent.includes({json.dumps(entry['kid'])})")
+        assert cdp.eval("chrome.storage.local.get('keys').then(r => r.keys.map(k => k.kid))") == ["other", entry["kid"]]
+        cdp.eval(f"chrome.storage.local.set({{ keys: [{json.dumps(entry)}] }})")
+        print("export / import / choose key: ok")
+
         def approve_in_sign_tab(expect_repo: str, expect_head: str) -> None:
             """The extension opened the sign tab: act as the human."""
             seen = {t["targetId"] for t in done_tabs}

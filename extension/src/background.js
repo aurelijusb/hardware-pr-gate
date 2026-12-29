@@ -18,9 +18,8 @@ async function getKeys() {
 }
 
 async function headShaFromApi(repo, pr) {
-  const { githubToken } = await chrome.storage.local.get("githubToken");
+  // Public repositories only; for private ones the SHA comes from the page.
   const headers = { Accept: "application/vnd.github+json" };
-  if (githubToken) headers.Authorization = `Bearer ${githubToken}`;
   try {
     const res = await fetch(`${CONFIG.githubApi}/repos/${repo}/pulls/${pr}`, { headers });
     if (!res.ok) return null;
@@ -142,6 +141,9 @@ async function openPopup(entry) {
     }
   }
 }
+
+// Versions before 0.4.0 could store a GitHub token: don't leave it behind.
+chrome.runtime.onInstalled.addListener(() => chrome.storage.local.remove("githubToken"));
 
 chrome.tabs.onRemoved.addListener((tabId) => {
   panelOpen.delete(tabId);
