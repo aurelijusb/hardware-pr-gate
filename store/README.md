@@ -104,7 +104,7 @@ security key, and add the signature to the merge commit message.
 
 | Permission | Justification |
 | --- | --- |
-| `storage` | Stores the public key and credential ID of the user's registered security key, and an optional GitHub token, locally. |
+| `storage` | Stores the public key and credential ID of the user's registered security key locally. |
 | `clipboardWrite` | Copies the generated signature to the clipboard, as a fallback when GitHub's merge message box can't be found. |
 | `sidePanel` | Shows the approval page (repository, PR, head commit) next to the pull request while the user signs. |
 | Host `https://api.github.com/*` | Reads the head commit SHA of the pull request being signed, so that the signature covers the exact commit. |
@@ -113,6 +113,5 @@ security key, and add the signature to the merge commit message.
 | Remote code | No. All code is in the package. |
 
 **Data usage (Privacy tab):** collects *Authentication information* only (the
-security key's public key, credential ID and an optional GitHub token, all
-stored locally). Tick the three certifications: not sold to third parties, not
+security key's public key and credential ID, stored locally). Tick the three certifications: not sold to third parties, not
 used for unrelated purposes, not used for creditworthiness.

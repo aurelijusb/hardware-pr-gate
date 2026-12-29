@@ -95,12 +95,14 @@ python3 extension/build.py config/aurelijus.banelis.lt.json
 # -> dist/aurelijus.banelis.lt.zip    Chrome Web Store upload, or host it next to the page
 ```
 
-The register page links to `yubikey-pr-gate-chrome.zip` in its own directory, so
-publish the zip there under that name to offer a download (as
-https://aurelijus.banelis.lt/tools/yubikey-pr-register/ does).
+Installed from the store it is
+[Hardware PR Gate](https://chromewebstore.google.com/detail/hardware-pr-gate/mfplfaeilkomjdokemnkkgmdbchohbek),
+which is what the register page links to. To move keys to another browser, use
+**Export configuration** and **Import configuration…** on its options page.
 
-To host it yourself, copy `register-page/index.html` to any HTTPS path, write a
-config with your `registerUrl`, and build:
+To host it yourself, copy `register-page/index.html` to any HTTPS path, change
+its store link to your own build, write a config with your `registerUrl`, and
+build:
 
 ```json
 {

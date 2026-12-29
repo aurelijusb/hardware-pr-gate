@@ -10,7 +10,7 @@
   pre { font: 11px/1.4 ui-monospace, monospace; white-space: pre-wrap; word-break: break-all;
         background: rgba(127,127,127,.12); padding: 6px; border-radius: 4px; max-height: 220px; overflow: auto; }
   button { font: inherit; padding: 4px 10px; margin: 2px 4px 2px 0; cursor: pointer; }
-  input { font: inherit; width: 100%; box-sizing: border-box; padding: 3px; }
+  #status { margin: 4px 0; } #status.bad { color: #cf222e; }
   .muted { color: #6e7781; } .key { border: 1px solid rgba(127,127,127,.35); border-radius: 6px; padding: 6px; margin: 6px 0; }
 </style>
 </head>
@@ -21,15 +21,16 @@
   <h2>Registered keys</h2>
   <div id="keys"><span class="muted">none</span></div>
   <button id="btn-register">Register a YubiKey…</button>
-  <button id="btn-export">Export trusted-keys.json</button>
 
-  <h2>GitHub token (optional)</h2>
-  <div class="muted">Used only to read the PR head SHA from the REST API for private repos
-    (fine-grained, “Pull requests: read”). Public repos work without it.</div>
-  <input id="token" type="password" placeholder="github_pat_…" autocomplete="off">
-  <button id="btn-save-token">Save</button>
+  <h2>Move to another browser</h2>
+  <div class="muted">The file holds public data only: the key entries above, in the same format as a
+    repository's <code>trusted-keys.json</code>. Signing still needs the security key.</div>
+  <button id="btn-export">Export configuration</button>
+  <button id="btn-import">Import configuration…</button>
+  <input id="import-file" type="file" accept=".json,application/json" hidden>
+  <div id="status" role="status"></div>
 
-  <h2>Configuration</h2>
+  <h2>Built-in settings</h2>
   <pre id="config"></pre>
   <script src="options.js" type="module"></script>
 </body>

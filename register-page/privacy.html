@@ -9,7 +9,7 @@
 <body>
 <h1>Hardware PR Gate – privacy policy</h1>
 <p>Applies to the “Hardware PR Gate” Chrome extension and its register/sign page
-  at <a href="./">this site</a>. Last updated: 2026-12-27.</p>
+  at <a href="./">this site</a>. Last updated: 2026-12-29.</p>
 
 <h2>What is processed</h2>
 <ul>
@@ -19,8 +19,10 @@
   <li><b>Pull request identifiers</b> (repository, PR number, head commit SHA) of the pull request
     you choose to sign. They become part of the signature, which the extension puts into the merge
     commit message on GitHub and copies to your clipboard.</li>
-  <li><b>Optional GitHub token</b>, if you enter one. It is stored in local storage and sent only to
-    <code>api.github.com</code>, to read the head commit SHA of the pull request you sign.</li>
+  <li><b>Exported configuration</b>: a file with the key entries above, created only when you click
+    “Export configuration” and saved only on your computer.</li>
+  <li><b>GitHub token (versions before 0.4.0 only)</b>, if you entered one. It was stored in local storage
+    and sent only to <code>api.github.com</code>. Version 0.4.0 has no token field and deletes a stored token.</li>
 </ul>
 
 <h2>What is not done</h2>
