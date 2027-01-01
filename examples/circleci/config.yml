@@ -18,7 +18,7 @@ jobs:
       - run:
           name: Install verifier (pure Python, no dependencies)
           # Pin to a tag or commit SHA you have reviewed.
-          command: pip install --quiet "git+https://github.com/aurelijusb/youbikey-pr-gate@main"
+          command: pip install --quiet "git+https://github.com/aurelijusb/hardware-pr-gate@main"
       - run:
           name: Verify hardware review signatures
           command: |

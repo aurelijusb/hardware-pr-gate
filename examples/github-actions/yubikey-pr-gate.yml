@@ -29,7 +29,7 @@ jobs:
       - name: Fetch verifier (pinned)
         uses: actions/checkout@v4
         with:
-          repository: aurelijusb/youbikey-pr-gate
+          repository: aurelijusb/hardware-pr-gate
           ref: main          # pin to a reviewed commit SHA
           path: .yubikey-pr-gate-verifier
           # While the verifier repo is private, set a read-only token secret.

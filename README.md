@@ -124,28 +124,7 @@ Installed from the store it is
 which is what the register page links to. To move keys to another browser, use
 **Export configuration** and **Import configuration…** on its options page.
 
-To host it yourself, copy `register-page/index.html` to any HTTPS path, change
-its store link to your own build, write a config with your `registerUrl`, and
-build:
-
-```json
-{
-  "name": "Hardware PR Gate (example.com)",
-  "registerUrl": "https://example.com/tools/yubikey-pr-register/",
-  "audience": "yubikey-pr-gate",
-  "userVerification": "discouraged",
-  "githubOrigins": ["https://github.com"],
-  "githubApi": "https://api.github.com"
-}
-```
-
-Serve the page with the headers printed by
-`python3 register-page/print-csp.py --netlify '/your/path/*'`. The CSP pins the
-inline script and style by hash, and `frame-ancestors 'none'` stops other sites
-from framing the sign page to trick a reviewer into touching the key.
-
-`userVerification: "required"` additionally asks for the YubiKey PIN. Pair it with
-`"require_user_verification": true` in the policy.
+To run everything on your own domain, see [Build your own](#build-your-own).
 
 ### Sign from a phone, or outside GitHub
 
@@ -189,7 +168,7 @@ squash merges, use `binding: expected` and pass `--expected-head-sha` from the
 GitHub API.
 
 ```sh
-pip install "git+https://github.com/aurelijusb/youbikey-pr-gate@<reviewed-sha>"
+pip install "git+https://github.com/aurelijusb/hardware-pr-gate@<reviewed-sha>"
 yubikey-pr-gate gate --since-adoption           # CI gate: all history since the trust config was added
 yubikey-pr-gate gate  "$LAST_DEPLOYED..HEAD"   # or an explicit range
 yubikey-pr-gate verify-commit HEAD             # one merge commit
@@ -207,13 +186,145 @@ By default (`--config-source git`) the trusted keys and policy are read from the
 | --- | --- | --- |
 | `protected_paths` | `["**"]` | Globs (`*`, `**`, `?`) that require approval. Include the trust config and CI files. |
 | `min_signatures` | `1` | Distinct *reviewers* (not keys) required. |
-| `require_user_verification` | `false` | Require the PIN/UV flag, not only touch. |
+| `require_user_verification` | `false` | Require the PIN/UV flag, not only touch, for every protected path. |
+| `uv_required_paths` | `[]` | Globs that need touch + PIN. |
+| `pq_required_paths` | `[]` | Globs that need touch + PIN + ML-DSA-65. |
 | `max_age_seconds` | 14 days | Max time between signing and the merge commit. |
 | `binding` | `merge-parent` | `merge-parent` / `expected` / `none` (tests only). |
 | `verify_merge_tree` | `true` | Reject merges whose tree ≠ clean merge of parents (git ≥ 2.38). |
 | `repository` | – | `owner/name` the signatures must name (else from CI env / `--repo`). |
 | `audience` | `yubikey-pr-gate` | Must equal the token `aud`. |
 | `allowed_top_origins` | `[]` | Accept signatures made in the sign page framed by these top-level origins (the extension's side panel: `chrome-extension://<id>`). |
+
+## Build your own
+
+Everything here can run on your own domain, with your own extension and keys.
+You can point an AI agent at this section. For example:
+
+> Read https://github.com/aurelijusb/hardware-pr-gate, section "Build your own".
+> Set it up for `https://example.com/tools/pr-sign/` and my repository
+> `me/my-app`. Run the checks at the end and stop where a human is needed.
+
+**You need:** a static HTTPS host where you control response headers, Chrome 116
+or later, Python 3.10 or later, and a FIDO2 security key (tested with YubiKey;
+ML-DSA-65 needs firmware 5.2 or later and a PIN).
+
+**Choose the URL first.** The host becomes the WebAuthn RP ID, and keys work only
+there. Changing it later means registering every key again. Any script on that
+host can ask for the same credentials, so use a host without third-party or
+inline scripts, or a dedicated one.
+
+### 1. Start a repository without this one's history
+
+The signatures in this history name this repository and its owner's keys, so they
+would fail in yours.
+
+```sh
+git clone https://github.com/aurelijusb/hardware-pr-gate my-pr-gate && cd my-pr-gate
+rm -rf .git && git init -b main
+```
+
+### 2. Replace what belongs to this deployment
+
+| File | Change |
+| --- | --- |
+| `config/<your host>.json` | New file, see step 3. Keep `config/aurelijus.banelis.lt.json`: the tests use it. |
+| `.yubikey-pr-gate/trusted-keys.json` | **Remove the keys of this repository's owner** and add yours (step 5). Otherwise the owner can approve your changes. |
+| `.yubikey-pr-gate/policy.json` | `repository` and `allowed_top_origins` (step 3). |
+| `.github/workflows/yubikey-pr-gate.yml` | Remove `BASELINE` and run `gate --since-adoption`. |
+| `.github/workflows/publish-extension.yml` | Your config name and `dist/<your host>-store.zip`, or delete the file if you don't use the Web Store. |
+| `register-page/index.html` | The Web Store link and the source link. |
+| `register-page/privacy.html` | Date and contact link. |
+| `store/` | Listing texts and screenshots, only for the Web Store. |
+
+The names `yubikey-pr-gate` (audience, folder, command) can stay. The audience
+must be the same in the config and the policy; the sign app has it in its code.
+
+### 3. Configure and build the extension
+
+The `manifestKey` gives the unpacked extension a fixed ID, which the sign page
+needs to know. Only the public half is used, so the private key can be thrown away:
+
+```sh
+openssl genrsa 2048 2>/dev/null | openssl rsa -pubout -outform DER 2>/dev/null | base64 | tr -d '\n'
+```
+
+```json
+{
+  "name": "My PR Gate",
+  "registerUrl": "https://example.com/tools/pr-sign/",
+  "audience": "yubikey-pr-gate",
+  "userVerification": "discouraged",
+  "githubOrigins": ["https://github.com"],
+  "githubApi": "https://api.github.com",
+  "manifestKey": "<output of the command above>"
+}
+```
+
+```sh
+python3 extension/build.py config/example.com.json    # prints the extension id
+```
+
+Put `chrome-extension://<that id>` into `allowed_top_origins` in `policy.json`.
+The Web Store assigns a second ID at the first upload; add that one too.
+
+### 4. Host the sign page
+
+Upload `register-page/index.html` and `privacy.html` to the `registerUrl`, and
+optionally `sign-app/` next to it on the same host. Serve them with these headers:
+
+```sh
+python3 register-page/print-csp.py --netlify '/tools/pr-sign/' \
+  --frame-ancestors chrome-extension://<id>              # one or more ids
+python3 register-page/print-csp.py --netlify '/tools/pr-sign-app/' --page sign-app/index.html
+```
+
+`--netlify` prints a Netlify `_headers` block; without it you get plain headers
+for any server. The CSP contains hashes of the inline scripts, so run this again
+after every change to a page. `frame-ancestors` lets only your extension frame
+the page; other sites could trick a reviewer into touching the key.
+
+### 5. Register a key and trust it *(a human with the security key)*
+
+Load `dist/<your host>/` in `chrome://extensions` (Developer mode → **Load
+unpacked**), open the `registerUrl`, register the key and put the entry it shows
+into `trusted-keys.json`. Commit this to `main`: it is the starting point of trust.
+Register a second key as a backup. Without a trusted key nobody can approve
+adding a new one.
+
+To protect other repositories, see [Protect a repository](#protect-a-repository).
+
+### 6. Check it
+
+```sh
+python3 -m unittest discover -s tests
+python3 tests/e2e_browser.py --chrome "$(which google-chrome || which chromium)"
+xvfb-run -a python3 tests/e2e_side_panel.py --chrome "$(which google-chrome || which chromium)"
+curl -sI https://example.com/tools/pr-sign/ | grep -i content-security-policy
+```
+
+Then open a pull request that changes a protected path, sign it, merge it with
+**Create a merge commit**, and see the `yubikey-pr-gate` workflow pass. Merge one
+without a signature too and see it fail. A gate that was never seen failing is not
+tested. In a real repository, do that on a throwaway branch or repository, because
+`--since-adoption` keeps failing until that merge is gone from the history.
+
+### How the parts fit, for changing the code
+
+| To change | Look at |
+| --- | --- |
+| What is signed, and the trailers | [docs/FORMAT.md](docs/FORMAT.md). Change the pages and `verifier/yubikey_pr_gate/core.py` together. |
+| Where the button appears on GitHub | `extension/src/content-github.js`, `isCommitMessageBox()` |
+| Side panel, popup, which key signs | `extension/src/background.js` |
+| WebAuthn calls | `register-page/index.html`, `sign-app/index.html` |
+| ML-DSA-65 derivation | `tools/pq/pq.js`, then `npm ci --ignore-scripts && npm run build` there |
+| Rules by path | `Policy` in `core.py`, `verify_commit()` in `gitgate.py` |
+| What each design choice protects against | [docs/THREAT-MODEL.md](docs/THREAT-MODEL.md) |
+
+Messages between the parts: GitHub page → `background.js` (`sign`) → sign page
+(request in the URL's `#sign=` fragment) → `content-register.js` (`page-signed`)
+→ `background.js` → GitHub page, which fills the merge message. The sign page is
+separate because browsers let only its own host use the credential.
 
 ## Status
 
