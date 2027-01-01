@@ -9,11 +9,12 @@
 <body>
 <h1>Hardware PR Gate – privacy policy</h1>
 <p>Applies to the “Hardware PR Gate” Chrome extension and its register/sign page
-  at <a href="./">this site</a>. Last updated: 2026-12-29.</p>
+  at <a href="./">this site</a>. Last updated: 2027-01-01.</p>
 
 <h2>What is processed</h2>
 <ul>
-  <li><b>Security key public keys</b> (JWK), credential IDs and the reviewer name you type in.
+  <li><b>Security key public keys</b> (JWK, and ML-DSA-65 for keys registered with a PIN), credential
+    IDs, the reviewer name you type in and the signing option you choose.
     They are stored in the extension's local storage (<code>chrome.storage.local</code>) on your
     computer, and are shown to you so that you can add them to your repositories yourself.</li>
   <li><b>Pull request identifiers</b> (repository, PR number, head commit SHA) of the pull request
@@ -28,8 +29,10 @@
 <h2>What is not done</h2>
 <ul>
   <li>No data is sent to the author or any third party. No analytics, tracking, ads or remote code.</li>
-  <li>Private keys never leave your security key. The page and extension only use the browser's
-    WebAuthn API.</li>
+  <li>The ES256 private key never leaves your security key; the page only uses the browser's WebAuthn API.
+    For keys registered with a PIN, the sign page also derives an ML-DSA-65 key from a secret the
+    security key returns. It uses that key in memory for one signature, then discards it. The secret and
+    that private key are never stored or sent, not even to the extension.</li>
   <li>The extension reads GitHub pages only to add the signing button and the signature to the merge
     commit message box. Page content is not collected or transmitted.</li>
   <li>Data is not sold, transferred or used for any purpose other than the single purpose above.</li>
@@ -42,6 +45,6 @@
 
 <h2>Contact</h2>
 <p>Open an issue in the
-  <a href="https://github.com/aurelijusb/youbikey-pr-gate">youbikey-pr-gate repository</a>.</p>
+  <a href="https://github.com/aurelijusb/hardware-pr-gate">hardware-pr-gate repository</a>.</p>
 </body>
 </html>

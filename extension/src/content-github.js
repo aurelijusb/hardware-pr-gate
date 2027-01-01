@@ -1,14 +1,10 @@
 // Adds YubiKey signing to GitHub pull request pages:
-//  * a "🔑 Sign with YubiKey" button inside the merge dialog, right below the
-//    commit message / "Extended description" field, which fills that field
-//    after the key touch;
-//  * a floating button (bottom-left) that can sign before the dialog is
-//    open; the signature is then inserted automatically when the dialog
-//    appears.
+// a "🔑 Sign with YubiKey" button right below the commit message / "Extended
+// description" field, which fills that field after the key touch. Nothing is
+// added to pages without that field.
 // GitHub's DOM changes often, so fields are recognised by their visible
 // label text as well as by name/id.
 (() => {
-  const FLOAT_ID = "ypg-sign-btn";
   const INLINE_CLASS = "ypg-inline-sign";
   const LABEL_RE = /extended description|commit message|commit body|commit_message|merge_message|squash/i;
   let lastTextarea = null;
@@ -90,7 +86,7 @@
     if (value.includes(trailers.split("\n").pop())) return false; // already there
     // Replace an earlier signature from the same key instead of stacking duplicates.
     const kid = trailers.match(/"kid":"([A-Za-z0-9_-]+)"/)?.[1];
-    if (kid) value = value.replace(new RegExp(`\\n*Review-Public-Key: [^\\n]*"kid":"${kid}"[^\\n]*\\nReview-Signature: [^\\n]*`, "g"), "");
+    if (kid) value = value.replace(new RegExp(`\\n*Review-Public-Key: [^\\n]*"kid":"${kid}"[^\\n]*\\nReview-Signature: [^\\n]*(\\nReview-Signature-PQ: [^\\n]*)?`, "g"), "");
     const next = `${value}${value ? "\n\n" : ""}${trailers}\n`;
     // Native setter + input event so React-controlled fields keep the value.
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(textarea, next);
@@ -111,16 +107,11 @@
     setTimeout(() => t.remove(), bad ? 9000 : 6000);
   }
 
-  function styleButton(btn, floating) {
+  function styleButton(btn) {
     Object.assign(btn.style, {
-      padding: floating ? "8px 14px" : "5px 12px", borderRadius: "6px", border: "1px solid #1f6feb",
+      marginTop: "8px", display: "inline-block", padding: "5px 12px", borderRadius: "6px", border: "1px solid #1f6feb",
       background: "#1f6feb", color: "#fff", font: "600 13px system-ui, sans-serif", cursor: "pointer",
     });
-    if (floating) {
-      Object.assign(btn.style, { position: "fixed", left: "16px", bottom: "16px", zIndex: 2147483646, boxShadow: "0 2px 8px rgba(0,0,0,.25)" });
-    } else {
-      Object.assign(btn.style, { marginTop: "8px", display: "inline-block" });
-    }
   }
 
   // ---------------------------------------------------------------- signing
@@ -130,9 +121,9 @@
     busy = true;
     // First, still inside the click's user gesture: open the side panel.
     chrome.runtime.sendMessage({ type: "open-panel" }).catch(() => {});
-    const buttons = [document.getElementById(FLOAT_ID), ...document.querySelectorAll(`.${INLINE_CLASS}`)].filter(Boolean);
+    const buttons = [...document.querySelectorAll(`.${INLINE_CLASS}`)];
     const labels = buttons.map((b) => b.textContent);
-    buttons.forEach((b) => { b.disabled = true; b.textContent = "🔑 Touch your YubiKey…"; });
+    buttons.forEach((b) => { b.disabled = true; b.textContent = "🔑 Continue in the side panel…"; });
     try {
       // Fresh fetch first: after in-app navigation the page's embedded data
       // can still describe the previously viewed PR.
@@ -147,7 +138,7 @@
         box.scrollTop = box.scrollHeight;
         toast(`Signed ${info.repo}#${info.pr}. Signature added to the merge description. Confirm merge (keep "Create a merge commit").`);
       } else {
-        toast("Signed. Click “Merge pull request”; the signature is added to the description automatically (also copied to the clipboard).");
+        toast("Signed. Open the merge form again; the signature is added to the description automatically (also copied to the clipboard).");
       }
     } finally {
       busy = false;
@@ -158,21 +149,7 @@
   // ---------------------------------------------------------------- UI wiring
   function ensureUi() {
     const info = prInfo();
-    const float = document.getElementById(FLOAT_ID);
-    if (!info) {
-      float?.remove();
-      return;
-    }
-    if (!float) {
-      const btn = document.createElement("button");
-      btn.id = FLOAT_ID;
-      btn.type = "button";
-      btn.textContent = "🔑 Sign review with YubiKey";
-      styleButton(btn, true);
-      btn.addEventListener("click", () => sign(null));
-      document.body.appendChild(btn);
-    }
-
+    if (!info) return;
     const box = findCommitBox();
     if (!box) return;
     // Inline button right below the merge message field. Primer wraps the
@@ -184,8 +161,12 @@
       btn.type = "button";
       btn.className = INLINE_CLASS;
       btn.textContent = "🔑 Sign with YubiKey (adds signature to this description)";
-      styleButton(btn, false);
-      btn.addEventListener("click", (e) => { e.preventDefault(); sign(box); });
+      styleButton(btn);
+      btn.addEventListener("click", (e) => {
+        e.preventDefault();
+        // This click is the decision to sign: page scripts can't make it.
+        if (e.isTrusted) sign(box);
+      });
       anchor.insertAdjacentElement("afterend", btn);
     }
     // A signature made before the dialog opened: insert it now.

@@ -18,3 +18,11 @@ document.documentElement.dataset.ypgExtension = "1";
 if (window.top !== window && location.hash.startsWith("#sign=")) {
   chrome.runtime.sendMessage({ type: "frame-ready", hash: location.hash }).catch(() => {});
 }
+// After a click on GitHub the background may allow asking for the key at once.
+// The page's own script listens from the end of parsing.
+if (location.hash.startsWith("#sign=")) {
+  addEventListener("DOMContentLoaded", async () => {
+    const res = await chrome.runtime.sendMessage({ type: "page-ready" }).catch(() => null);
+    if (res?.autoSign) window.postMessage({ source: "ypg-ext", type: "auto-sign" }, location.origin);
+  });
+}

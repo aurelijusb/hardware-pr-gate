@@ -11,8 +11,9 @@ import secrets
 import time
 from dataclasses import dataclass
 
+from mldsa_signer import SigningKey
 from yubikey_pr_gate import p256
-from yubikey_pr_gate.core import b64u_encode, jwk_thumbprint
+from yubikey_pr_gate.core import PQ_CONTEXT, b64u_encode, jwk_thumbprint
 
 ORIGIN = "https://aurelijus.banelis.lt"
 RP_ID = "aurelijus.banelis.lt"
@@ -25,6 +26,7 @@ class FakeKey:
     rp_id: str = RP_ID
     origin: str = ORIGIN
     sign_count: int = 0
+    pq: "SigningKey | None" = None
 
     @classmethod
     def generate(cls, reviewer: str, **kw) -> "FakeKey":
@@ -40,7 +42,17 @@ class FakeKey:
         return jwk_thumbprint(self.jwk)
 
     def trusted_entry(self) -> dict:
-        return {"reviewer": self.reviewer, "kid": self.kid, "jwk": self.jwk, "rp_id": self.rp_id, "origins": [self.origin]}
+        entry = {"reviewer": self.reviewer, "kid": self.kid, "jwk": self.jwk, "rp_id": self.rp_id, "origins": [self.origin]}
+        if self.pq:
+            entry["pq"] = {"alg": "ML-DSA-65", "kid": self.pq_kid, "pub": b64u_encode(self.pq.public_key)}
+        return entry
+
+    @property
+    def pq_kid(self) -> str:
+        return b64u_encode(hashlib.sha256(self.pq.public_key).digest())
+
+    def pq_trailer(self, token: str) -> str:
+        return f"Review-Signature-PQ: {self.pq_kid}.{b64u_encode(self.pq.sign(token.encode(), PQ_CONTEXT))}"
 
     def _sign(self, msg: bytes) -> bytes:
         z = int.from_bytes(hashlib.sha256(msg).digest(), "big") % p256.N

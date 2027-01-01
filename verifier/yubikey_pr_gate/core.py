@@ -23,12 +23,15 @@ import hashlib
 import json
 import re
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Iterable
 
-from . import p256
+from . import mldsa, p256
 
 SIGNATURE_TRAILER = "Review-Signature"
+PQ_TRAILER = "Review-Signature-PQ"
+PQ_ALG = "ML-DSA-65"
+PQ_CONTEXT = b"hardware-pr-gate/v1"
 PUBLIC_KEY_TRAILER = "Review-Public-Key"
 TOKEN_TYP = "review+webauthn"
 
@@ -98,6 +101,8 @@ class TrustedKey:
     rp_id: str
     origins: list[str]
     point: tuple[int, int] = field(repr=False, default=(0, 0))
+    pq_kid: str | None = None
+    pq_pub: bytes | None = field(repr=False, default=None)
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> "TrustedKey":
@@ -107,6 +112,9 @@ class TrustedKey:
             raise GateError(f"trusted key {d.get('reviewer')!r}: kid does not match JWK thumbprint")
         if not d.get("rp_id") or not d.get("origins"):
             raise GateError(f"trusted key {kid}: rp_id and origins are required")
+        pq_kid = pq_pub = None
+        if d.get("pq") is not None:
+            pq_kid, pq_pub = _load_pq_key(kid, d["pq"])
         return cls(
             kid=kid,
             reviewer=d.get("reviewer") or kid,
@@ -114,7 +122,24 @@ class TrustedKey:
             rp_id=d["rp_id"],
             origins=list(d["origins"]),
             point=jwk_to_point(jwk),
+            pq_kid=pq_kid,
+            pq_pub=pq_pub,
         )
+
+
+def _load_pq_key(kid: str, pq: Any) -> tuple[str, bytes]:
+    if not isinstance(pq, dict) or pq.get("alg") != PQ_ALG:
+        raise GateError(f"trusted key {kid}: pq.alg must be {PQ_ALG!r}")
+    try:
+        pub = b64u_decode(pq.get("pub") or "")
+    except (TypeError, ValueError) as exc:
+        raise GateError(f"trusted key {kid}: pq.pub is not base64url") from exc
+    if len(pub) != mldsa.PUBLIC_KEY_LEN:
+        raise GateError(f"trusted key {kid}: pq.pub must be {mldsa.PUBLIC_KEY_LEN} bytes")
+    pq_kid = b64u_encode(hashlib.sha256(pub).digest())
+    if pq.get("kid") != pq_kid:
+        raise GateError(f"trusted key {kid}: pq.kid does not match pq.pub")
+    return pq_kid, pub
 
 
 def load_trusted_keys(data: dict[str, Any] | list[Any]) -> dict[str, TrustedKey]:
@@ -141,6 +166,10 @@ class Policy:
     # side panel) are accepted only when the top-level origin is listed,
     # e.g. "chrome-extension://lmeemanoeannmljafpkejdiehldjojdn".
     allowed_top_origins: list[str] = field(default_factory=list)
+    # Changes here need touch + PIN, or also an ML-DSA-65 signature. Both lists
+    # imply "protected", and pq_required_paths implies the PIN too.
+    uv_required_paths: list[str] = field(default_factory=list)
+    pq_required_paths: list[str] = field(default_factory=list)
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> "Policy":
@@ -153,7 +182,25 @@ class Policy:
             raise GateError(f"unknown binding {p.binding!r}")
         if p.min_signatures < 1:
             raise GateError("min_signatures must be >= 1")
+        for name in ("protected_paths", "uv_required_paths", "pq_required_paths"):
+            paths = getattr(p, name)
+            if not isinstance(paths, list) or not all(isinstance(x, str) for x in paths):
+                raise GateError(f"{name} must be a list of strings")
         return p
+
+    def protected(self, files: Iterable[str]) -> list[str]:
+        """The changed files that need a signature at all."""
+        return [f for f in files if matches_any(f, [*self.protected_paths, *self.uv_required_paths, *self.pq_required_paths])]
+
+    def for_files(self, files: Iterable[str]) -> tuple["Policy", bool]:
+        """(policy with the PIN rule these files need, ML-DSA required).
+
+        Only the changed files decide; nothing in a signature can lower it.
+        """
+        files = list(files)
+        pq = any(matches_any(f, self.pq_required_paths) for f in files)
+        uv = self.require_user_verification or pq or any(matches_any(f, self.uv_required_paths) for f in files)
+        return replace(self, require_user_verification=uv), pq
 
 
 # --------------------------------------------------------------------------- #
@@ -247,6 +294,7 @@ class SignatureResult:
     payload: dict[str, Any]
     sign_count: int | None = None
     user_verified: bool = False
+    pq_verified: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -257,6 +305,7 @@ class SignatureResult:
             "payload": self.payload,
             "sign_count": self.sign_count,
             "user_verified": self.user_verified,
+            "pq_verified": self.pq_verified,
         }
 
 
@@ -422,17 +471,60 @@ class MessageResult:
         }
 
 
+def _verify_pq(
+    trailers: list[str], tokens: list[str], sigs: list[SignatureResult], keys: dict[str, TrustedKey], required: bool
+) -> list[str]:
+    """Check each ML-DSA-65 signature over the ES256 token of the same key entry.
+
+    The public key comes only from the trusted entry that the ES256 signature
+    names, so signatures of two different entries never add up to one approval.
+    A signature that is present is always checked, also when not required.
+    Returns errors that belong to no single ES256 signature.
+    """
+    by_kid: dict[str, list[str]] = {}
+    errors = []
+    for value in trailers:
+        pq_kid, _, sig = value.partition(".")
+        by_kid.setdefault(pq_kid, []).append(sig)
+    for token, s in zip(tokens, sigs):
+        key = keys.get(s.kid) if isinstance(s.kid, str) else None
+        found = by_kid.pop(key.pq_kid, []) if key and key.pq_kid else []
+        if key is None:
+            continue  # untrusted: already an error
+        problem = None
+        if len(found) > 1:
+            problem = f"more than one {PQ_TRAILER} for this key"
+        elif found:
+            try:
+                s.pq_verified = mldsa.verify(key.pq_pub or b"", token.encode(), b64u_decode(found[0]), PQ_CONTEXT)
+            except ValueError:
+                pass
+            if not s.pq_verified:
+                problem = f"{PQ_ALG} signature is invalid"
+        elif required:
+            problem = f"{PQ_ALG} signature required by policy but " + (
+                "missing" if key.pq_kid else "this key has no pq entry in the trusted key list")
+        if problem:
+            s.errors.append(problem)
+            s.ok = False
+    for pq_kid in by_kid:
+        errors.append(f"{PQ_TRAILER} {pq_kid[:12]!r} does not belong to a trusted key that signed this message")
+    return errors
+
+
 def verify_message(
     message: str,
     keys: dict[str, TrustedKey],
     policy: Policy,
     expected: Expected,
+    require_pq: bool = False,
 ) -> MessageResult:
     tokens = extract_trailers(message, SIGNATURE_TRAILER)
     sigs = [verify_token(tok, keys, policy, expected) for tok in tokens]
+    pq_errors = _verify_pq(extract_trailers(message, PQ_TRAILER), tokens, sigs, keys, require_pq)
     # Count distinct *reviewers*: one person with two YubiKeys counts once.
     reviewers = sorted({s.reviewer for s in sigs if s.ok and s.reviewer})
-    errors: list[str] = []
+    errors: list[str] = pq_errors
     if not tokens:
         errors.append(f"no {SIGNATURE_TRAILER} trailer found")
     if len(reviewers) < policy.min_signatures:

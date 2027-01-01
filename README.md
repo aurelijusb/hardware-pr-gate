@@ -40,13 +40,36 @@ bound to the reviewed PR head SHA.
    <https://aurelijus.banelis.lt/tools/yubikey-pr-register/>, and touch the key.
    The page exports a trusted-key entry (JWK + RFC 7638 `kid`) that the extension
    stores, and that you add to `trusted-keys.json`.
-2. **Sign**: in GitHub's "Confirm merge" dialog, click **🔑 Sign with YubiKey**
-   (or use the floating button before opening the dialog). Chrome's side panel
-   shows what you approve (repo, PR, head SHA), you touch the key, and the
-   extension fills "Extended description" with the trailers. If the side panel
-   can't open, a small popup window is used instead.
+2. **Sign**: in GitHub's "Confirm merge" dialog, click **🔑 Sign with YubiKey**.
+   Chrome's side panel shows what you approve (repo, PR, head SHA) and asks for
+   the key right away; you touch it, and the extension fills "Extended
+   description" with the trailers. If the side panel can't open, a small popup
+   window is used instead. To get a second confirming click in the panel, switch
+   off "Ask for the hardware key right after the click" on the options page.
 3. **Verify**: the gate checks every first-parent commit on `main` that changes a
    protected path (`infra/**`, CI config, the trust config itself …) before deploy.
+
+### PIN and post-quantum signature
+
+Tick **Require PIN** when registering a key and every approval by it needs the
+PIN as well as a touch, and carries a second signature, ML-DSA-65 (FIPS 204), in
+`Review-Signature-PQ`. An attacker then has to break both P-256 and ML-DSA. The
+ML-DSA key is derived from a secret that only that security key produces
+(WebAuthn PRF, which always needs the PIN), so a touch-only key has ES256 only.
+The YubiKey needs firmware 5.2 or later. Keys registered earlier keep working
+as they are; to get the second signature, register the key again.
+
+The policy decides what is required, by changed path:
+
+| Policy field | Needed when a changed file matches |
+| --- | --- |
+| `protected_paths` | touch |
+| `uv_required_paths` | touch + PIN |
+| `pq_required_paths` | touch + PIN + ML-DSA-65 |
+
+Both new lists are empty by default. Set them only after the verifier that knows
+them is on `main` and the re-registered keys are in `trusted-keys.json`: an older
+verifier rejects the unknown policy fields.
 
 The WebAuthn RP ID is the register page's host. Browsers only let that origin
 use the credential, which is why the extension delegates signing to the HTTPS page
@@ -56,10 +79,11 @@ instead of calling WebAuthn itself.
 
 | Path | What |
 | --- | --- |
-| `verifier/yubikey_pr_gate/` | Python ≥ 3.10 verifier + CLI. **No dependencies** (pure-Python P-256). |
+| `verifier/yubikey_pr_gate/` | Python ≥ 3.10 verifier + CLI. **No dependencies** (pure-Python P-256 and ML-DSA-65 verification). |
 | `register-page/index.html` | Static register/sign page (single file). Host it on your HTTPS origin; `print-csp.py` prints its security headers. |
 | `sign-app/` | Phone web app (NFC or USB): sign a PR or free text without the extension, copy the result anywhere. |
 | `extension/` | Chrome MV3 extension sources, `build.py` (bakes in a deployment config), `publish.py` (Web Store API v2). |
+| `tools/pq/` | Source and build of the ML-DSA-65 script inlined in both pages. |
 | `store/` | Chrome Web Store listing texts, screenshots, icon generator. |
 | `config/aurelijus.banelis.lt.json` | Example deployment config. |
 | `examples/` | Repo config, CircleCI, GitHub Actions, AWS Lambda, runnable `demo.sh`. |
@@ -72,7 +96,7 @@ instead of calling WebAuthn itself.
 
 ```sh
 ./examples/demo.sh                     # throw-away repo: signed merge passes, unsigned fails
-python3 -m unittest discover -s tests  # 25 tests
+python3 -m unittest discover -s tests  # unit and git tests
 python3 tests/e2e_browser.py           # real page + Chrome virtual authenticator + verifier
 python3 tests/e2e_sign_app.py          # phone web app + virtual NFC key + verifier
 xvfb-run -a python3 tests/e2e_side_panel.py  # several PRs in Chrome's real side panel

@@ -15,7 +15,7 @@ import tempfile
 from pathlib import Path
 from urllib.parse import quote
 
-from e2e_browser import HEAD, REPO, ROOT, Cdp, serve
+from e2e_browser import HEAD, PIN_KEY, REPO, ROOT, Cdp, serve
 from yubikey_pr_gate.core import Expected, Policy, load_trusted_keys, verify_message, verify_statement
 
 
@@ -58,10 +58,10 @@ def main() -> int:
         cdp.call("Page.enable")
         cdp.call("Emulation.setDeviceMetricsOverride", {"width": 393, "height": 852, "deviceScaleFactor": 2, "mobile": True})
         cdp.call("WebAuthn.enable")
-        cdp.call("WebAuthn.addVirtualAuthenticator", {"options": {
+        touch_id = cdp.call("WebAuthn.addVirtualAuthenticator", {"options": {
             "protocol": "ctap2", "transport": "nfc", "hasResidentKey": False,
             "hasUserVerification": False, "automaticPresenceSimulation": True, "isUserVerified": False,
-        }})
+        }})["authenticatorId"]
 
         # A prefilled link on a device without keys, then register
         link = f"#pr={quote(f'https://github.com/{REPO}/pull/42', safe='')}&head={HEAD}"
@@ -114,6 +114,29 @@ def main() -> int:
         fill("text", signed)
         click("sign-approve")
         status("already contains a signature")
+
+        # A key with PIN: both signatures on a pull request, ES256 with PIN on text
+        cdp.call("WebAuthn.removeVirtualAuthenticator", {"authenticatorId": touch_id})
+        cdp.call("WebAuthn.addVirtualAuthenticator", {"options": {**PIN_KEY, "transport": "nfc"}})
+        cdp.eval("localStorage.clear()")
+        open_page(link)
+        click("tab-keys")
+        fill("reviewer", "e2e-pin")
+        click("require-pin")
+        shot("register-pin")
+        click("register")
+        status("Registered. Copy")
+        keys = load_trusted_keys(json.loads(cdp.eval("localStorage.getItem('ypg-sign-keys')")))
+        click("tab-pr")
+        fill("pr-url", f"https://github.com/{REPO}/pull/42")
+        fill("head-sha", HEAD)
+        click("sign-pr")
+        res = verify_message(f"Merge\n\n{output()}\n", keys, Policy(require_user_verification=True), Expected(repository=REPO, head_sha=HEAD), require_pq=True)
+        assert res.ok and res.signatures[0].pq_verified, res
+        open_page(f"#text={quote(text)}")
+        click("sign-approve")
+        ok = verify_statement(output(), keys, Policy(require_user_verification=True), text)
+        assert ok.ok and ok.user_verified, ok
         print("SIGN APP E2E PASSED")
         return 0
     finally:

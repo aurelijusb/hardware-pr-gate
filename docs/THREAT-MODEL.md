@@ -14,8 +14,19 @@ not to prevent every attack, but to make attacks **slow, noisy and auditable**.
 | Compromised reviewer PC (malware) | Malware can show one thing and get another signed, but every signature still needs a physical touch. Each touch signs one PR head, leaves an audit trail in git history, and increments the key's sign counter. Use `min_signatures: 2` and the PIN (`require_user_verification`) for the highest-risk paths. |
 | Compromised register page host | Can trick users into signing arbitrary PR approvals (still one touch each). Host it on a separately secured origin, or self-host and pin the build. |
 | Compromised gate (CI config) | Out of scope for the signature itself. Protect CI config paths, or run the gate outside the repo's control (the Lambda example bundles its own trust config). |
+| Attacker who can forge P-256 signatures | Forges touch-only approvals, including the PIN flag. Blocked on `pq_required_paths`, where an ML-DSA-65 signature by the same key is needed too. |
+| Attacker who breaks ML-DSA, or steals the PRF output once | Still needs the ES256 signature from the security key. |
+| Stolen YubiKey | Can approve touch-only paths. `uv_required_paths` and `pq_required_paths` need the PIN. |
+| Script on another page of the register page's host (XSS, third-party script) | It can ask for the credential and the PRF secret like the sign page does; the person sees only the browser's prompt. Allow no inline or third-party scripts anywhere on that host, or use a dedicated host. |
+| Link to the sign page with a prepared request | Shows the request but never asks for the key by itself. Only the extension can start that, once, for a request it made after a real click on GitHub. |
 
 ## Known limitations
+
+* **The ML-DSA key is hardware-derived, not hardware-held.** It exists in the sign
+  page's memory while signing. A compromised sign page can steal it, but not the
+  ES256 key. If that happens, change the label in `tools/pq/pq.js` and register again.
+* **One click on GitHub** opens the key prompt (options page, on by default). The
+  browser's prompt does not name the pull request; the side panel next to it does.
 
 * **Sign counter** is reported but not enforced, because the verifier is stateless.
   A Lambda with a DynamoDB table could enforce it to detect cloned authenticators.

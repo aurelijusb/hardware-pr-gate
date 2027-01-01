@@ -2,11 +2,12 @@
 
 ## Trailers
 
-A merge commit message carries one pair of trailers per reviewer:
+A merge commit message carries these trailers per reviewer:
 
 ```
 Review-Public-Key: <compact JSON JWK incl. "kid">     (informational, for audit/export)
 Review-Signature: <token>                             (verified)
+Review-Signature-PQ: <pq_kid>.<signature>             (verified; keys registered with a PIN)
 ```
 
 Verifiers MUST NOT trust `Review-Public-Key`; keys are looked up by `kid` in the
@@ -29,6 +30,10 @@ alongside them.
 ```json
 {"alg":"ES256","typ":"review+webauthn","kid":"<RFC 7638 SHA-256 thumbprint of the P-256 JWK>"}
 ```
+
+Keys with an ML-DSA-65 key add `"pq_kid"` to the header. `alg` stays `ES256`, so
+older verifiers still accept the first trailer. Verifiers take the algorithm and
+the public key only from the trusted key entry, never from the header.
 
 ### payload
 
@@ -73,6 +78,45 @@ Exported by the register page and the extension:
 
 `kid` is recomputed from `jwk` and must match. `reviewer` is the identity that
 counts toward `min_signatures`, so two keys of one person count once.
+
+Keys registered with "Require PIN" also have:
+
+```json
+{
+  "uv": "required",
+  "pq": {"alg": "ML-DSA-65", "kid": "<B64U(SHA-256(pub))>", "pub": "<B64U, 1952 bytes>"}
+}
+```
+
+`uv` only tells the signing pages to ask for the PIN. What is enforced is the
+policy (`require_user_verification`, `uv_required_paths`, `pq_required_paths`).
+`pq.kid` is recomputed from `pq.pub` and must match.
+
+## Post-quantum signature (`Review-Signature-PQ`)
+
+```
+label     = "hardware-pr-gate/ml-dsa-65/v1"
+prf       = WebAuthn PRF result for eval.first = label      (32 bytes, secret)
+seed      = HKDF-SHA-256(ikm=prf, salt=empty, info=label, length=32)
+key       = ML-DSA-65.KeyGen(seed)                          (FIPS 204)
+signature = ML-DSA-65.Sign(key, M=ASCII(token), ctx="hardware-pr-gate/v1")
+pq_kid    = B64U(SHA-256(public key))
+trailer   = pq_kid "." B64U(signature)
+```
+
+It signs the whole five-part ES256 token, including the PIN flag. Rules:
+
+* Both signatures must come from the same trusted entry.
+* A PQ trailer that is present must be valid, even where the policy does not
+  require one. A duplicate, or one that matches no signing key, fails.
+* Where `pq_required_paths` matches, a missing trailer fails and the PIN flag must
+  be set.
+
+One assertion gives both the ES256 signature and the PRF result, so there is one
+PIN entry and one touch. The authenticator's reply, `authenticatorData`, then
+contains the PRF output encrypted for that browser session, and it is published in
+the token. The session key comes from an ECDH exchange whose public keys are not
+in the token.
 
 ## Binding to the code
 

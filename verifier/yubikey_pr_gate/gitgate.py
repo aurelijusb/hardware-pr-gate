@@ -14,7 +14,6 @@ from .core import (
     Policy,
     TrustedKey,
     load_trusted_keys,
-    matches_any,
     verify_message,
 )
 
@@ -110,7 +109,8 @@ def verify_commit(
     assert keys is not None and policy is not None
 
     files = changed_files(sha, parents[0] if parents else None, cwd=cwd)
-    protected_files = [f for f in files if matches_any(f, policy.protected_paths)]
+    protected_files = policy.protected(files)
+    level, require_pq = policy.for_files(files)
     result = CommitResult(sha, subject, bool(protected_files), True, protected_files=protected_files)
     if not protected_files and not force:
         return result
@@ -135,8 +135,9 @@ def verify_commit(
     mr = verify_message(
         message,
         keys,
-        policy,
+        level,
         Expected(repository=repository, head_sha=head, commit_time=int(ctime)),
+        require_pq=require_pq,
     )
     result.message_result = mr
     errors.extend(mr.errors)
