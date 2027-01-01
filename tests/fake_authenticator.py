@@ -51,8 +51,8 @@ class FakeKey:
     def pq_kid(self) -> str:
         return b64u_encode(hashlib.sha256(self.pq.public_key).digest())
 
-    def pq_trailer(self, token: str) -> str:
-        return f"Review-Signature-PQ: {self.pq_kid}.{b64u_encode(self.pq.sign(token.encode(), PQ_CONTEXT))}"
+    def pq_trailer(self, token: str, name: str = "Review-Signature-PQ") -> str:
+        return f"{name}: {self.pq_kid}.{b64u_encode(self.pq.sign(token.encode(), PQ_CONTEXT))}"
 
     def _sign(self, msg: bytes) -> bytes:
         z = int.from_bytes(hashlib.sha256(msg).digest(), "big") % p256.N

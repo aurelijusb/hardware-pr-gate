@@ -139,3 +139,8 @@ Same token and WebAuthn binding, in a `Statement-Signature:` line. The header
 whitespace. Any copy of the text outside the token is not verified. `typ` and
 `aud` differ from PR approvals, so neither kind is accepted as the other.
 Messages with more than one `Statement-Signature:` line are rejected.
+
+Keys with an ML-DSA-65 key add `Statement-Signature-PQ: <pq_kid>.<signature>`,
+made and checked like `Review-Signature-PQ`, over the statement token. If the
+browser returns no PRF result, the sign app still gives the ES256 signature and
+says that the other one is missing. `verify-statement --require-pq` rejects that.

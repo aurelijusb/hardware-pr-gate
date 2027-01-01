@@ -9,7 +9,7 @@ from fake_authenticator import FakeKey
 from mldsa_signer import SigningKey
 from test_verifier import REPO, SHA, msg
 from yubikey_pr_gate import mldsa
-from yubikey_pr_gate.core import Expected, GateError, Policy, load_trusted_keys, verify_message
+from yubikey_pr_gate.core import Expected, GateError, Policy, load_trusted_keys, verify_message, verify_statement
 from yubikey_pr_gate.gitgate import verify_commit
 
 PIN = 0x05  # user present + user verified
@@ -46,6 +46,28 @@ class MldsaTests(unittest.TestCase):
         self.assertTrue(mldsa.verify(ALICE.pq.public_key, b"m", sig))
         for pk, s in ((ALICE.pq.public_key[:-1], sig), (ALICE.pq.public_key, sig[:-1]), (ALICE.pq.public_key, b"")):
             self.assertFalse(mldsa.verify(pk, b"m", s))
+
+
+class StatementTests(unittest.TestCase):
+    def test_statement_with_ml_dsa(self):
+        name = "Statement-Signature-PQ"
+        es = ALICE.statement("deploy?", flags=PIN)
+        token = es.split("Statement-Signature: ")[1].strip()
+        pq = ALICE.pq_trailer(token, name)
+        touch_only = CAROL.statement("deploy?")
+        cases = {  # message: (valid, valid with require_pq)
+            "both": (es + pq, True, True), "missing": (es, True, False),
+            "two": (f"{es}{pq}\n{pq}", False, False),
+            "changed": (es + pq[:200] + ("A" if pq[200] != "A" else "B") + pq[201:], False, False),
+            "other token": (es + ALICE.pq_trailer(token + "A", name), False, False),
+            "other person": (es + BOB.pq_trailer(token, name), False, False),
+            "key without pq": (touch_only, True, False),
+        }
+        for label, (message, ok, strict) in cases.items():
+            with self.subTest(label):
+                r = verify_statement(message, KEYS, Policy(), "deploy?")
+                self.assertEqual((r.ok, r.pq_verified), (ok, label == "both"), r.errors)
+                self.assertEqual(verify_statement(message, KEYS, Policy(), "deploy?", require_pq=True).ok, strict)
 
 
 class HybridTests(unittest.TestCase):
