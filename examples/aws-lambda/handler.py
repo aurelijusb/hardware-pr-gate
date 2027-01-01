@@ -31,7 +31,7 @@ import urllib.request
 from datetime import datetime
 from pathlib import Path
 
-from yubikey_pr_gate.core import Expected, Policy, load_trusted_keys, matches_any, verify_message
+from yubikey_pr_gate.core import Expected, Policy, load_trusted_keys, verify_message
 
 HERE = Path(__file__).resolve().parent
 KEYS = load_trusted_keys(json.loads((HERE / "trusted-keys.json").read_text()))
@@ -57,18 +57,19 @@ def _gh(method: str, path: str, body: dict | None = None) -> dict:
 def check_commit(repo: str, sha: str) -> tuple[bool, str]:
     c = _gh("GET", f"/repos/{repo}/commits/{sha}")
     files = [f["filename"] for f in c.get("files", [])]
-    protected = [f for f in files if matches_any(f, POLICY.protected_paths)]
-    if not protected:
+    if not POLICY.protected(files):
         return True, f"{sha[:7]}: no protected paths"
     parents = [p["sha"] for p in c["parents"]]
     if POLICY.binding == "merge-parent" and len(parents) != 2:
         return False, f"{sha[:7]}: protected change not landed via a PR merge commit"
     commit_time = int(datetime.fromisoformat(c["commit"]["committer"]["date"].replace("Z", "+00:00")).timestamp())
+    policy, require_pq = POLICY.for_files(files)
     res = verify_message(
         c["commit"]["message"],
         KEYS,
-        POLICY,
+        policy,
         Expected(repository=repo, head_sha=parents[1] if len(parents) == 2 else None, commit_time=commit_time),
+        require_pq=require_pq,
     )
     if res.ok:
         return True, f"{sha[:7]}: approved by {', '.join(res.reviewers)}"
