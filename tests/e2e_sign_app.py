@@ -16,6 +16,8 @@ from pathlib import Path
 from urllib.parse import quote
 
 from e2e_browser import HEAD, PIN_KEY, REPO, ROOT, Cdp, serve
+from fake_authenticator import FakeKey
+from mldsa_signer import SigningKey
 from yubikey_pr_gate.core import Expected, Policy, load_trusted_keys, verify_message, verify_statement
 
 
@@ -137,6 +139,61 @@ def main() -> int:
         click("sign-approve")
         ok = verify_statement(output(), keys, Policy(require_user_verification=True), text)
         assert ok.ok and ok.user_verified, ok
+
+        # Verify tab: a signature made here, straight from its result
+        click("check")
+        status("Valid.")
+        assert cdp.eval("document.getElementById('verdicts').textContent.includes('<b>ok</b>')")
+
+        # ... and against the same cases as the Python verifier
+        rp = {"rp_id": "localhost", "origin": url.rstrip("/")}
+        good, other = FakeKey.generate("anna", pq=SigningKey(bytes(32)), **rp), FakeKey.generate("eve", **rp)
+        cdp.eval(f"localStorage.setItem('ypg-sign-keys', {json.dumps(json.dumps([good.trusted_entry()]))})")
+        open_page("#verify")
+
+        def check(message: str) -> tuple[bool, str]:
+            fill("signed", message)
+            click("verify")
+            cdp.wait_for("document.getElementById('status').textContent")
+            return cdp.eval("document.getElementById('status').className") == "ok", cdp.eval("document.getElementById('verdicts').innerText")
+
+        top = "chrome-extension://" + "a" * 32
+        token = good.token(REPO, 42, HEAD, flags=5)
+        pq = good.pq_trailer(token)
+        line = f"Review-Signature: {token}\n"
+        h, p, *rest = token.split(".")
+        forged = base64.urlsafe_b64encode(json.dumps({**json.loads(base64.urlsafe_b64decode(p + "==")), "pr": 43}).encode()).decode().rstrip("=")
+        flip = lambda s, i: s[:i] + ("A" if s[i] != "A" else "B") + s[i + 1:]  # noqa: E731
+        cases = [
+            ("both", line + pq, True), ("no pq", line, True), ("crlf", ("x\n\n" + line + pq).replace("\n", "\r\n"), True),
+            ("wrapped", line.replace(token, token[:80] + "\n  " + token[80:]), True),
+            ("extension", "Review-Signature: " + good.token(REPO, 42, HEAD, top_origin=top), True),
+            ("framed", "Review-Signature: " + good.token(REPO, 42, HEAD, top_origin="https://evil.example"), False),
+            ("bad pq", line + flip(pq, 300), False), ("two pq", line + pq + "\n" + pq, False),
+            ("foreign pq", line + "Review-Signature-PQ: " + "A" * 43 + ".AAAA", False),
+            ("unknown key", "Review-Signature: " + other.token(REPO, 42, HEAD), False),
+            ("one of two", line + "Review-Signature: " + other.token(REPO, 42, HEAD), False),
+            ("other details", "Review-Signature: " + ".".join([h, forged, *rest]), False),
+            ("bad es256", "Review-Signature: " + flip(token, len(token) - 20), False),
+            ("no touch", "Review-Signature: " + good.token(REPO, 42, HEAD, flags=0), False),
+            ("other origin", "Review-Signature: " + good.token(REPO, 42, HEAD, origin="https://evil.example"), False),
+            ("statement as review", "Review-Signature: " + good.statement("x").split("Statement-Signature: ")[1].strip(), False),
+            ("cut", line[:-40], False), ("empty", "Merge", False),
+        ]
+        trusted, policy = load_trusted_keys([good.trusted_entry()]), Policy(allowed_top_origins=[top])
+        for name, message, want in cases:
+            got, shown = check(message)
+            assert got is want, (name, got, shown)
+            assert ("Signed by" in shown) is (want or name == "one of two" or name == "foreign pq"), (name, shown)
+            if name != "one of two":  # the gate counts valid signers, the page reports every problem
+                assert verify_message(message, trusted, policy, Expected(repository=REPO, head_sha=HEAD)).ok is want, name
+        _, shown = check(line + pq)
+        assert all(x in shown for x in ("anna", REPO, "#42", HEAD, "ML-DSA-65, valid", "Used")), shown
+        shot("verify")
+        changed = signed.replace("deploy the site", "delete the site")
+        cdp.eval(f"localStorage.setItem('ypg-sign-keys', {json.dumps(json.dumps([entry]))})")
+        ok_, shown = check(changed)
+        assert ok_ and "differs from the signed text" in shown and "deploy the site" in shown, shown
         print("SIGN APP E2E PASSED")
         return 0
     finally:

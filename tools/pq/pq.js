@@ -15,6 +15,8 @@ const b64u = (bytes) => {
   return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 };
 
+const unb64u = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+
 // Takes the PRF output out of a WebAuthn result, or null if there is none.
 function takeSecret(credential) {
   const first = credential.getClientExtensionResults().prf?.results?.first;
@@ -43,6 +45,16 @@ globalThis.YPG_PQ = Object.freeze({
   async publicEntry(credential) {
     const secret = takeSecret(credential);
     return secret && withKey(secret, ({ publicKey }, kid) => ({ alg: ALG, kid, pub: b64u(publicKey) }));
+  },
+
+  // Is this trailer value a signature over the token by the "pq" object of a key entry?
+  async verify(value, token, entry) {
+    try {
+      const [kid, sig, extra] = value.split("."), pub = unb64u(entry.pub);
+      if (entry.alg !== ALG || extra !== undefined || kid !== entry.kid) return false;
+      if (kid !== b64u(new Uint8Array(await crypto.subtle.digest("SHA-256", pub)))) return false;
+      return ml_dsa65.verify(unb64u(sig), enc.encode(token), pub, { context: CONTEXT });
+    } catch { return false; } // wrong lengths or characters
   },
 
   // Review-Signature-PQ trailer over the whole ES256 token.

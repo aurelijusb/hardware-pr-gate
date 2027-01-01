@@ -81,7 +81,7 @@ instead of calling WebAuthn itself.
 | --- | --- |
 | `verifier/yubikey_pr_gate/` | Python ≥ 3.10 verifier + CLI. **No dependencies** (pure-Python P-256 and ML-DSA-65 verification). |
 | `register-page/index.html` | Static register/sign page (single file). Host it on your HTTPS origin; `print-csp.py` prints its security headers. |
-| `sign-app/` | Phone web app (NFC or USB): sign a PR or free text without the extension, copy the result anywhere. |
+| `sign-app/` | Phone web app (NFC or USB): sign a PR or free text without the extension, copy the result anywhere, and verify signatures. |
 | `extension/` | Chrome MV3 extension sources, `build.py` (bakes in a deployment config), `publish.py` (Web Store API v2). |
 | `tools/pq/` | Source and build of the ML-DSA-65 script inlined in both pages. |
 | `store/` | Chrome Web Store listing texts, screenshots, icon generator. |
@@ -139,6 +139,10 @@ GitHub Android app or a chat with an AI agent. Hosted next to the register page
 - **Text:** signs "approve" or "reject" plus the exact text. Prefill with
   `#text=<url-encoded text>`. Put a unique request id in the text: a signature
   can be copied, and the id is what ties it to one request.
+- **Verify:** paste a merge commit message or signed text. It is checked on the
+  device against the entries under Keys, and the page shows what was signed. It
+  does not know your `policy.json` or the pull request: compare the details
+  yourself. The gate stays the check that counts.
 
 Check a signed text where the decision is used. Exit code 0 means a trusted key
 approved exactly this text within `--max-age` seconds (default 3600):
