@@ -79,17 +79,22 @@ signature to the merge commit. Supports YubiKey.
 
 > Hardware-backed human approval for pull requests.
 >
-> AI agents and bots can write code and open pull requests. High-risk changes should still be approved by a person who physically touched a security key. Hardware PR Gate adds a signing button to GitHub pull request pages. When you click it, you see what you are approving (repository, PR number, head commit) and touch your security key. A WebAuthn signature over exactly that commit is then added to the merge commit message as a Review-Signature trailer.
+> AI agents and bots can write code and open pull requests. High-risk changes should still be approved by a person who physically touched a security key. Hardware PR Gate adds a signing button next to GitHub's merge message field. When you click it, you see what you are approving (repository, PR number, head commit) and touch your security key. A WebAuthn signature over exactly that commit is then added to the merge commit message as a Review-Signature trailer.
 >
-> CI (GitHub Actions, CircleCI) or an AWS Lambda runs the open-source verifier before deploying. It checks the signature, the physical-touch flag, the trusted key list and that the signed commit is the one that was merged. Several reviewers can co-sign one merge.
+> To enforce it, set up the open-source verifier in your CI (GitHub Actions, CircleCI) or an AWS Lambda, so it runs before deploying. It checks the signature, the physical-touch flag, the trusted key list and that the signed commit is the one that was merged. Several reviewers can co-sign one merge.
+>
+> Optional: register a key with "Require PIN". Each approval then needs the PIN and a touch, and carries a second, post-quantum signature (ML-DSA-65).
 >
 > Currently supported: YubiKey. Other FIDO2 security keys use the same standard (WebAuthn ES256) but have not been tested.
 >
-> - Private keys never leave the security key
-> - No backend, no accounts, no tracking: keys and settings stay on your computer
-> - Signatures live in plain git history and can be verified offline
+> - The ES256 private key never leaves the security key. The ML-DSA-65 key is derived from the security key for each signature and never stored
+> - No backend, no accounts, no tracking
+> - Your public key and signatures are added to the merge commit message, so anyone with the repository and your trusted key list can verify them offline
+> - Export and import your configuration to use the same key in another browser
+> - Choose "Create a merge commit" when merging, so the signature stays in the git history
 >
-> Built for https://aurelijus.banelis.lt/tools/yubikey-pr-register/. Source and verifier: https://github.com/aurelijusb/hardware-pr-gate
+> Built for https://aurelijus.banelis.lt/tools/yubikey-pr-register/
+> Source code and verifier: https://github.com/aurelijusb/hardware-pr-gate
 >
 > Independent project, not affiliated with or endorsed by Yubico or GitHub.
 
@@ -104,7 +109,7 @@ security key, and add the signature to the merge commit message.
 
 | Permission | Justification |
 | --- | --- |
-| `storage` | Stores the public key and credential ID of the user's registered security key locally. |
+| `storage` | Stores the public keys and credential ID of the user's registered security key, and the signing option, locally. |
 | `clipboardWrite` | Copies the generated signature to the clipboard, as a fallback when GitHub's merge message box can't be found. |
 | `sidePanel` | Shows the approval page (repository, PR, head commit) next to the pull request while the user signs. |
 | Host `https://api.github.com/*` | Reads the head commit SHA of the pull request being signed, so that the signature covers the exact commit. |
