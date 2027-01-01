@@ -36,6 +36,7 @@ PUBLIC_KEY_TRAILER = "Review-Public-Key"
 TOKEN_TYP = "review+webauthn"
 
 STATEMENT_TRAILER = "Statement-Signature"
+STATEMENT_PQ_TRAILER = "Statement-Signature-PQ"
 STATEMENT_TYP = "statement+webauthn"
 STATEMENT_AUDIENCE = "yubikey-statement"
 
@@ -427,6 +428,7 @@ def verify_statement(
     expected_text: str | None = None,
     max_age_seconds: int | None = 3600,
     now: int | None = None,
+    require_pq: bool = False,
 ) -> SignatureResult:
     """Verify a signed decision about free text (sign app, "Text" tab).
 
@@ -451,6 +453,8 @@ def verify_statement(
     elif expected_text is not None and p["text"] != normalize_text(expected_text):
         errors.append("signed text differs from the expected text")
     errors.extend(_check_age(p.get("iat"), int(time.time()) if now is None else now, max_age_seconds, policy.clock_skew_seconds))
+    pq = extract_trailers(message, STATEMENT_PQ_TRAILER)
+    errors.extend(_verify_pq(pq, tokens, [result], keys, require_pq, STATEMENT_PQ_TRAILER))
     result.ok = not errors
     return result
 
@@ -472,7 +476,8 @@ class MessageResult:
 
 
 def _verify_pq(
-    trailers: list[str], tokens: list[str], sigs: list[SignatureResult], keys: dict[str, TrustedKey], required: bool
+    trailers: list[str], tokens: list[str], sigs: list[SignatureResult], keys: dict[str, TrustedKey], required: bool,
+    name: str = PQ_TRAILER,
 ) -> list[str]:
     """Check each ML-DSA-65 signature over the ES256 token of the same key entry.
 
@@ -493,7 +498,7 @@ def _verify_pq(
             continue  # untrusted: already an error
         problem = None
         if len(found) > 1:
-            problem = f"more than one {PQ_TRAILER} for this key"
+            problem = f"more than one {name} for this key"
         elif found:
             try:
                 s.pq_verified = mldsa.verify(key.pq_pub or b"", token.encode(), b64u_decode(found[0]), PQ_CONTEXT)
@@ -508,7 +513,7 @@ def _verify_pq(
             s.errors.append(problem)
             s.ok = False
     for pq_kid in by_kid:
-        errors.append(f"{PQ_TRAILER} {pq_kid[:12]!r} does not belong to a trusted key that signed this message")
+        errors.append(f"{name} {pq_kid[:12]!r} does not belong to a trusted key that signed this message")
     return errors
 
 

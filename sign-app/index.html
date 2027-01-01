@@ -237,7 +237,7 @@
     const key = keys().find((k) => k.kid === $("key-select").value);
     if (!key) { show("keys"); throw new Error("Add or register a key first."); }
     $("result").hidden = true;
-    const pq = typ === "review+webauthn" && key.pq?.kid, pin = pq || key.uv === "required";
+    const pq = key.pq?.kid, pin = pq || key.uv === "required";
     status(pin ? ASK.pin : ASK.touch);
     const part = (o) => b64u(enc.encode(JSON.stringify(o)));
     const input = part({ alg: "ES256", typ, kid: key.kid, ...(pq ? { pq_kid: pq } : {}) }) + "." +
@@ -257,12 +257,18 @@
     localStorage.setItem(LAST, key.kid);
     const { crv, kty, x, y } = key.jwk;
     const token = `${input}.${b64u(ad)}.${b64u(cdj)}.${b64u(sig)}`;
-    return `Review-Public-Key: ${JSON.stringify({ crv, kty, x, y, kid: key.kid })}\n${trailer}: ${token}` +
-      (pq ? "\n" + await YPG_PQ.trailer(cred, token, pq) : "");
+    let text = `Review-Public-Key: ${JSON.stringify({ crv, kty, x, y, kid: key.kid })}\n${trailer}: ${token}`, note = "";
+    if (pq && typ !== "review+webauthn" && !cred.getClientExtensionResults().prf?.results?.first) {
+      note = " Without ML-DSA-65: this browser or connection did not return the secret it needs. The ES256 signature is complete.";
+    } else if (pq) {
+      text += "\n" + (await YPG_PQ.trailer(cred, token, pq)).replace("Review-Signature", trailer);
+      note = " With ES256 and ML-DSA-65.";
+    }
+    return { text, note, weak: pq && !note.startsWith(" With ") };
   }
 
-  function showResult(text, msg) {
-    $("output").value = text; $("result").hidden = false; status(msg, "ok");
+  function showResult(text, msg, weak) {
+    $("output").value = text; $("result").hidden = false; status(msg, weak ? "bad" : "ok");
     $("result").scrollIntoView({ block: "nearest" });
   }
 
@@ -280,15 +286,15 @@
     if (shas.length !== 1) throw new Error("Enter one full 40-character commit SHA.");
     const out = await sign("review+webauthn", "Review-Signature",
       { aud: "yubikey-pr-gate", decision: "approve", repo: pr[1], pr: Number(pr[2]), head_sha: shas[0] });
-    showResult(out, `Signed ${pr[1]}#${pr[2]} at ${shas[0].slice(0, 7)}. Paste this at the end of the merge commit description.`);
+    showResult(out.text, `Signed ${pr[1]}#${pr[2]} at ${shas[0].slice(0, 7)}. Paste this at the end of the merge commit description.`);
   });
 
   const signText = (decision) => busy(async () => {
     const text = normalize($("text").value);
     if (!text) throw new Error("Enter the text you are deciding on.");
-    if (/^(statement-signature|review-signature):/im.test(text)) throw new Error("The text already contains a signature. Remove that line first.");
+    if (/^(statement|review)-signature(-pq)?:/im.test(text)) throw new Error("The text already contains a signature. Remove that line first.");
     const out = await sign("statement+webauthn", "Statement-Signature", { aud: "yubikey-statement", decision, text });
-    showResult(`${text}\n\nDecision: ${decision}\n${out}`, `Signed: ${decision}.`);
+    showResult(`${text}\n\nDecision: ${decision}\n${out.text}`, `Signed: ${decision}.${out.note}`, out.weak);
   });
   $("sign-approve").onclick = signText("approve");
   $("sign-reject").onclick = signText("reject");
@@ -344,31 +350,44 @@
     } catch { /* malformed: stays invalid */ }
     need(ok, "The ES256 signature is not valid.");
     need(Number.isInteger(payload.iat) && payload.iat <= Date.now() / 1000 + 300, "The signing time is missing or in the future.");
-    return { errors, key, payload, pin: !!(ad[32] & 4), top };
+    return { errors, key, header, payload, pin: !!(ad[32] & 4), top };
   }
 
   async function verifyAll(message) {
     const reviews = trailers(message, "Review-Signature"), statements = trailers(message, "Statement-Signature");
-    const pq = trailers(message, "Review-Signature-PQ"), used = new Set(), out = [];
+    const out = [];
+    // The ML-DSA-65 lines of one kind belong to the signatures of that kind.
+    const pqFor = (name) => {
+      const all = trailers(message, name), used = new Set();
+      return {
+        async row(r, token) {
+          const mine = all.filter((v) => r.key.pq?.kid && v.split(".")[0] === r.key.pq.kid);
+          mine.forEach((v) => used.add(v));
+          if (mine.length > 1) r.errors.push("More than one post-quantum signature for this key.");
+          else if (mine.length && !await YPG_PQ.verify(mine[0], token, r.key.pq)) r.errors.push("The ML-DSA-65 signature is not valid.");
+          return ["Post-quantum signature", mine.length ? "ML-DSA-65, valid" : r.header.pq_kid ? "Missing, although this key can make one" : "None"];
+        },
+        rest() {
+          if (all.some((v) => !used.has(v))) out.push({ errors: ["A post-quantum signature belongs to none of the keys that signed here. Is the newest entry of the key under Keys?"] });
+        },
+      };
+    };
+    const reviewPq = pqFor("Review-Signature-PQ"), statementPq = pqFor("Statement-Signature-PQ");
     for (const token of reviews) {
       const r = await verifyToken(token, "review+webauthn"), p = r.payload; out.push(r);
       if (!r.key) continue;
       if (p.aud !== "yubikey-pr-gate" || p.decision !== "approve") r.errors.push("This is not a pull request approval.");
-      const mine = pq.filter((v) => r.key.pq?.kid && v.split(".")[0] === r.key.pq.kid);
-      mine.forEach((v) => used.add(v));
-      if (mine.length > 1) r.errors.push("More than one post-quantum signature for this key.");
-      else if (mine.length && !await YPG_PQ.verify(mine[0], token, r.key.pq)) r.errors.push("The ML-DSA-65 signature is not valid.");
       r.facts = [["Decision", p.decision], ["Repository", p.repo], ["Pull request", "#" + p.pr], ["Head commit", p.head_sha],
-        ["Post-quantum signature", mine.length ? "ML-DSA-65, valid" : "None"]];
+        await reviewPq.row(r, token)];
     }
     for (const token of statements) {
       const r = await verifyToken(token, "statement+webauthn"), p = r.payload; out.push(r);
       if (!r.key) continue;
       if (p.aud !== "yubikey-statement" || !["approve", "reject"].includes(p.decision) || typeof p.text !== "string" || !p.text) r.errors.push("This is not a text decision.");
-      r.facts = [["Decision", p.decision], ["Signed text", p.text]];
+      r.facts = [["Decision", p.decision], ["Signed text", p.text], await statementPq.row(r, token)];
       if (!normalize(message).includes(`${p.text}\n\nDecision: ${p.decision}\n`)) r.note = "The text you pasted differs from the signed text. Only the text below is signed.";
     }
-    if (pq.some((v) => !used.has(v))) out.push({ errors: ["A post-quantum signature belongs to none of the keys that signed here. Is the newest entry of the key under Keys?"] });
+    reviewPq.rest(); statementPq.rest();
     return out;
   }
 

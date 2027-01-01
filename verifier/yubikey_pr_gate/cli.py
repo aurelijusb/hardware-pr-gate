@@ -95,6 +95,7 @@ def main(argv: list[str] | None = None) -> int:
     t.add_argument("file", nargs="?", default="-")
     t.add_argument("--text-file", help="the exact text that was sent for signing; the signed text must equal it")
     t.add_argument("--max-age", type=int, default=3600, metavar="SECONDS", help="default: 3600")
+    t.add_argument("--require-pq", action="store_true", help="also require a valid ML-DSA-65 signature")
 
     i = sub.add_parser("inspect", help="decode Review-* trailers without verifying")
     i.add_argument("file", nargs="?", default="-")
@@ -141,7 +142,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "verify-statement":
         msg = sys.stdin.read() if args.file == "-" else open(args.file, encoding="utf-8").read()
         want = open(args.text_file, encoding="utf-8").read() if args.text_file else None
-        st = verify_statement(msg, keys, policy, want, args.max_age)
+        st = verify_statement(msg, keys, policy, want, args.max_age, require_pq=args.require_pq)
         decision = st.payload.get("decision")
         head = f"{'APPROVED' if decision == 'approve' else 'REJECTED'} by {st.reviewer}" if st.ok else "NOT VALID"
         human = "\n".join([head, *(f"  - {e}" for e in st.errors), *(["", str(st.payload["text"])] if st.ok else [])])

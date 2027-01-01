@@ -137,13 +137,30 @@ def main() -> int:
         assert res.ok and res.signatures[0].pq_verified, res
         open_page(f"#text={quote(text)}")
         click("sign-approve")
-        ok = verify_statement(output(), keys, Policy(require_user_verification=True), text)
-        assert ok.ok and ok.user_verified, ok
+        status("With ES256 and ML-DSA-65")
+        pin_signed = output()
+        ok = verify_statement(pin_signed, keys, Policy(require_user_verification=True), text, require_pq=True)
+        assert ok.ok and ok.user_verified and ok.pq_verified, ok
+        pin_entry = cdp.eval("localStorage.getItem('ypg-sign-keys')")
+        # A phone that returns no PRF result: ES256 stays usable, with a warning
+        cdp.eval("PublicKeyCredential.prototype.getClientExtensionResults = () => ({})")
+        click("sign-approve")
+        status("Without ML-DSA-65")
+        weak = output()
+        assert cdp.eval("document.getElementById('status').className") == "bad"
+        assert verify_statement(weak, keys, Policy(), text).ok and not verify_statement(weak, keys, Policy(), text, require_pq=True).ok
 
         # Verify tab: a signature made here, straight from its result
         click("check")
         status("Valid.")
         assert cdp.eval("document.getElementById('verdicts').textContent.includes('<b>ok</b>')")
+
+        click("tab-pr")  # no silent downgrade for pull requests
+        fill("pr-url", f"https://github.com/{REPO}/pull/42")
+        fill("head-sha", HEAD)
+        click("sign-pr")
+        status("returned no secret")
+        assert cdp.eval("document.getElementById('result').hidden")
 
         # ... and against the same cases as the Python verifier
         rp = {"rp_id": "localhost", "origin": url.rstrip("/")}
@@ -194,6 +211,16 @@ def main() -> int:
         cdp.eval(f"localStorage.setItem('ypg-sign-keys', {json.dumps(json.dumps([entry]))})")
         ok_, shown = check(changed)
         assert ok_ and "differs from the signed text" in shown and "deploy the site" in shown, shown
+        # Text with ML-DSA-65
+        cdp.eval(f"localStorage.setItem('ypg-sign-keys', {json.dumps(pin_entry)})")
+        sig = pin_signed.index("Statement-Signature-PQ: ") + 300
+        for name, message, want, row in [
+            ("valid", pin_signed, True, "ML-DSA-65, valid"), ("removed", pin_signed.split("\nStatement-Signature-PQ")[0], True, "Missing, although"),
+            ("changed", flip(pin_signed, sig), False, "not valid"),
+            ("as review", pin_signed.replace("Statement-Signature-PQ", "Review-Signature-PQ"), False, "belongs to none"),
+        ]:
+            got, shown = check(message)
+            assert got is want and row in shown, (name, got, shown)
         print("SIGN APP E2E PASSED")
         return 0
     finally:

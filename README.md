@@ -145,7 +145,8 @@ GitHub Android app or a chat with an AI agent. Hosted next to the register page
   yourself. The gate stays the check that counts.
 
 Check a signed text where the decision is used. Exit code 0 means a trusted key
-approved exactly this text within `--max-age` seconds (default 3600):
+approved exactly this text within `--max-age` seconds (default 3600). Add
+`--require-pq` to also demand the ML-DSA-65 signature of a key with a PIN:
 
 ```sh
 yubikey-pr-gate --keys trusted-keys.json --policy policy.json \
