@@ -37,20 +37,30 @@ def shot(cdp: eb.Cdp, name: str) -> None:
     print("wrote", OUT / name)
 
 
-def page(cdp: eb.Cdp, url: str) -> str:
+def add_key(cdp: eb.Cdp, pin: bool) -> str:
+    return cdp.call("WebAuthn.addVirtualAuthenticator", {"options": eb.PIN_KEY if pin else eb.TOUCH_KEY})["authenticatorId"]
+
+
+def register(cdp: eb.Cdp, url: str, pin: bool) -> dict:
+    cdp.goto(url + "?reviewer=aurelijusb")
+    if pin:
+        cdp.eval("document.getElementById('require-pin').click()")
+    cdp.eval("document.getElementById('btn-register').click()")
+    entry = json.loads(cdp.wait_for("document.getElementById('trusted-entry').textContent"))
+    cdp.wait_for("!document.getElementById('ext-registered').hidden")
+    return entry
+
+
+def page(cdp: eb.Cdp, url: str) -> None:
     tid = cdp.call("Target.createTarget", {"url": "about:blank"}, session=False)["targetId"]
     cdp.session = cdp.call("Target.attachToTarget", {"targetId": tid, "flatten": True}, session=False)["sessionId"]
     cdp.call("Page.enable")
     cdp.call("Emulation.setDeviceMetricsOverride", {"width": W, "height": H, "deviceScaleFactor": 1, "mobile": False})
     cdp.call("Emulation.setEmulatedMedia", {"features": [{"name": "prefers-color-scheme", "value": "light"}]})
     cdp.call("WebAuthn.enable")
-    aid = cdp.call("WebAuthn.addVirtualAuthenticator", {"options": {
-        "protocol": "ctap2", "transport": "usb", "hasResidentKey": False,
-        "hasUserVerification": False, "automaticPresenceSimulation": True}})["authenticatorId"]
     if url:
         cdp.call("Page.navigate", {"url": url})
         cdp.wait_for("document.readyState === 'complete'")
-    return aid
 
 
 def main() -> int:
@@ -71,12 +81,14 @@ def main() -> int:
     try:
         ext_id = cdp.call("Extensions.loadUnpacked", {"path": str(ext_dir)}, session=False)["id"]
 
-        # 1. Register (result view)
-        aid = page(cdp, a.url + "?reviewer=aurelijusb")
-        cdp.eval("document.getElementById('btn-register').click()")
-        entry = json.loads(cdp.wait_for("document.getElementById('trusted-entry').textContent"))
-        cdp.wait_for("!document.getElementById('ext-registered').hidden")
-        cred = cdp.call("WebAuthn.getCredentials", {"authenticatorId": aid})["credentials"][0]
+        # 1. Register a touch-only key, then one with a PIN (result view)
+        page(cdp, "")
+        aid = add_key(cdp, pin=False)
+        register(cdp, a.url, pin=False)
+        cdp.call("WebAuthn.removeVirtualAuthenticator", {"authenticatorId": aid})
+        add_key(cdp, pin=True)
+        entry = register(cdp, a.url, pin=True)
+        assert "pq" in entry, "no ML-DSA-65 key"
         cdp.eval("window.scrollTo(0, document.querySelectorAll('#register h2')[1].offsetTop - 24)")
         shot(cdp, "1-register.png")
 
@@ -84,10 +96,9 @@ def main() -> int:
         req = {"id": "shot", "repo": "aurelijusb/aws-spot-proxy", "pr": 16,
                "head_sha": "3f6c2a9e1d0b4c7a8e5f2d1c0b9a8f7e6d5c4b3a", "reviewer": entry["reviewer"],
                "kid": entry["kid"], "jwk": entry["jwk"], "credential_id": entry["credential_id"],
-               "aud": "yubikey-pr-gate", "uv": "discouraged"}
+               "aud": "yubikey-pr-gate", "uv": "required", "pq_kid": entry["pq"]["kid"]}
         frag = base64.urlsafe_b64encode(json.dumps(req).encode()).rstrip(b"=").decode()
-        aid = page(cdp, "")
-        cdp.call("WebAuthn.addCredential", {"authenticatorId": aid, "credential": cred})
+        cdp.call("Page.navigate", {"url": "about:blank"})  # same tab: the virtual key keeps its PRF secret
         cdp.call("Page.navigate", {"url": f"{a.url}#sign={frag}"})
         cdp.wait_for("document.readyState === 'complete' && !document.getElementById('sign').hidden")
         shot(cdp, "2-approve.png")
@@ -95,10 +106,11 @@ def main() -> int:
         cdp.wait_for("document.getElementById('trailers').value")
         shot(cdp, "3-signed.png")
 
-        # 3. Extension popup / options with the registered key
+        # 3. Extension options with both keys; the key data is cut short so that the settings fit
         page(cdp, f"chrome-extension://{ext_id}/options.html")
-        cdp.wait_for("location.protocol === 'chrome-extension:' && !!document.querySelector('.key')")
-        cdp.eval("document.body.style.maxWidth='860px'; document.body.style.margin='24px auto'; document.body.style.fontSize='15px'")
+        cdp.wait_for("location.protocol === 'chrome-extension:' && document.querySelectorAll('.key').length === 2")
+        cdp.eval("document.body.style.maxWidth='860px'; document.body.style.margin='24px auto'; document.body.style.fontSize='15px';"
+                 "document.querySelectorAll('.key pre').forEach((e) => { e.style.maxHeight = '118px'; })")
         shot(cdp, "4-extension.png")
         return 0
     finally:
