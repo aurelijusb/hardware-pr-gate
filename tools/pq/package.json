@@ -1,0 +1,9 @@
+{
+  "name": "hardware-pr-gate-pq",
+  "private": true,
+  "description": "Builds the ML-DSA-65 script that is inlined in register-page/index.html and sign-app/index.html",
+  "type": "module",
+  "scripts": { "build": "node build.mjs" },
+  "dependencies": { "@noble/post-quantum": "0.8.2" },
+  "devDependencies": { "esbuild": "0.28.2" }
+}

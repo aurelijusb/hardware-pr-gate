@@ -111,6 +111,7 @@ def main() -> int:
     cfg_path.write_text(json.dumps({
         "registerUrl": register_url, "githubOrigins": [origin], "githubApi": f"{origin}/no-api",
         "manifestKey": manifest_key,
+        "sidePanel": False,  # clicks open the popup; e2e_side_panel.py covers the real panel
     }))
     ext_dir = ext_build.build(ext_build.load_config(cfg_path), work / "dist", "0.0.1")
 
@@ -188,6 +189,12 @@ def main() -> int:
         cdp.eval(f"chrome.storage.local.set({{ keys: [{json.dumps(entry)}] }})")
         print("export / import / choose key: ok")
 
+        # 2c. Asking for the key at once is the default. Off for the rest of this
+        # test, which clicks the page's button; e2e_side_panel.py covers "on".
+        assert cdp.eval("document.getElementById('auto-sign').checked"), "auto-sign must be on by default"
+        cdp.eval("document.getElementById('auto-sign').click()")
+        cdp.wait_for("chrome.storage.local.get('autoSign').then(r => r.autoSign === false)")
+
         def approve_in_sign_tab(expect_repo: str, expect_head: str) -> None:
             """The extension opened the sign tab: act as the human."""
             seen = {t["targetId"] for t in done_tabs}
@@ -200,7 +207,16 @@ def main() -> int:
             cdp.wait_for("document.readyState === 'complete' && !document.getElementById('sign').hidden")
             shown = cdp.eval("document.getElementById('sign-table').innerText")
             assert expect_repo in shown and expect_head in shown, shown
+            time.sleep(0.5)
+            assert cdp.eval("document.getElementById('status').hidden"), "signing started although auto-sign is off"
             cdp.eval("document.getElementById('btn-sign').click()")
+
+        def real_click(selector: str) -> None:
+            """Mouse input: the extension ignores clicks made by page scripts."""
+            cdp.eval(f"document.querySelector({json.dumps(selector)}).scrollIntoView()")
+            x, y = cdp.eval(f"(r => [r.x + r.width / 2, r.y + r.height / 2])(document.querySelector({json.dumps(selector)}).getBoundingClientRect())")
+            for kind in ("mousePressed", "mouseReleased"):
+                cdp.call("Input.dispatchMouseEvent", {"type": kind, "x": x, "y": y, "button": "left", "clickCount": 1})
 
         done_tabs: list[dict] = []
         keys = load_trusted_keys({"keys": [entry]})
@@ -209,8 +225,11 @@ def main() -> int:
         # 3a. Classic page: the inline button sits right below the message box.
         gh = cdp.call("Target.createTarget", {"url": f"{origin}/{REPO}/pull/7/"}, session=False)["targetId"]
         attach(cdp, gh)
-        cdp.wait_for("!!document.querySelector('#merge_message_field + .ypg-inline-sign') && !!document.getElementById('ypg-sign-btn')")
+        cdp.wait_for("!!document.querySelector('#merge_message_field + .ypg-inline-sign')")
         cdp.eval("document.querySelector('.ypg-inline-sign').click()")
+        time.sleep(0.5)
+        assert not cdp.eval("document.querySelector('.ypg-inline-sign').disabled"), "a scripted click started signing"
+        real_click(".ypg-inline-sign")
         approve_in_sign_tab(REPO, HEAD)
         attach(cdp, gh)
         body = cdp.wait_for("(v => v.includes('Review-Signature:') && v)(document.getElementById('merge_message_field').value)", timeout=20)
@@ -218,12 +237,18 @@ def main() -> int:
         print("classic inline button:", res.ok, res.errors)
         ok &= res.ok
 
-        # 3b. New UI: sign *before* the dialog exists, then open it. The
-        # signature must be inserted into "Extended description" automatically.
+        # 3b. New UI: nothing is added until the dialog with the message field is
+        # open. The dialog is closed while signing: the signature must be
+        # inserted into "Extended description" when it is opened again.
         gh8 = cdp.call("Target.createTarget", {"url": f"{origin}/{REPO}/pull/8/"}, session=False)["targetId"]
         attach(cdp, gh8)
-        cdp.wait_for("!!document.getElementById('ypg-sign-btn')")
-        cdp.eval("document.getElementById('ypg-sign-btn').click()")
+        cdp.wait_for("document.readyState === 'complete'")
+        time.sleep(1)
+        assert cdp.eval("[...document.body.children].map(e => e.id || e.tagName).join()") == "merge,root,SCRIPT", "HTML added without a merge field"
+        cdp.eval("document.getElementById('merge').click()")
+        cdp.wait_for("!!document.querySelector('.ypg-inline-sign')")
+        real_click(".ypg-inline-sign")
+        cdp.eval("document.getElementById('root').replaceChildren()")
         approve_in_sign_tab(REPO, HEAD8)
         attach(cdp, gh8)
         cdp.wait_for("!!sessionStorage.getItem('ypg:pending:%s#8')" % REPO, timeout=20)

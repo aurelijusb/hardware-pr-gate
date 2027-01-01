@@ -95,7 +95,8 @@ async function sign({ repo, pr, headSha, kid }, sender, via) {
     repo, pr,
     head_sha: headSha || apiSha || null,
     reviewer: key.reviewer, kid: key.kid, jwk: key.jwk, credential_id: key.credential_id,
-    aud: CONFIG.audience, uv: CONFIG.userVerification,
+    aud: CONFIG.audience, uv: key.uv === "required" ? "required" : CONFIG.userVerification,
+    ...(key.pq?.kid ? { pq_kid: key.pq.kid } : {}),
   };
   const ghTab = sender.tab?.id;
   const usePanel = via === "panel" || (ghTab != null && (await (panelOpen.get(ghTab) || Promise.resolve(false))));
@@ -156,6 +157,34 @@ chrome.tabs.onRemoved.addListener((tabId) => {
   }
 });
 
+// Ask for the key without a second click (options page, on by default)? Only for
+// a request this worker made after a click on GitHub, once, and only for the
+// page that shows exactly that request.
+async function takeAutoSign(sender) {
+  const hash = new URL(sender.url).hash;
+  for (const p of pending.values()) {
+    if (p.asked || hash !== `#sign=${b64u(JSON.stringify(p.request))}`) continue;
+    p.asked = true;
+    return (await chrome.storage.local.get("autoSign")).autoSign !== false;
+  }
+  return false;
+}
+
+// The side panel was closed before signing: free the button on GitHub.
+chrome.runtime.onConnect.addListener((port) => {
+  const tabId = Number(port.name.match(/^panel:(\d+)$/)?.[1]);
+  if (!tabId || !fromExtensionPage(port.sender)) return;
+  port.onDisconnect.addListener(() => {
+    panelOpen.delete(tabId);
+    for (const [id, p] of pending) {
+      if (p.panelTabId !== tabId) continue;
+      pending.delete(id);
+      forgetPanelRequest(id);
+      p.resolve({ error: "The side panel was closed before signing." });
+    }
+  });
+});
+
 const fromExtensionPage = (sender) => sender.url?.startsWith(`chrome-extension://${chrome.runtime.id}/`);
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
@@ -195,6 +224,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         await chrome.storage.local.set({ keys });
         return { ok: true };
       }
+      case "page-ready":
+        if (!sender.url?.startsWith(CONFIG.registerUrl)) return { error: "wrong origin" };
+        return { autoSign: await takeAutoSign(sender) };
       case "page-signed": {
         if (!sender.url?.startsWith(CONFIG.registerUrl)) return { error: "wrong origin" };
         // The request id is a random UUID only the sign page received.

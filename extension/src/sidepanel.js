@@ -7,6 +7,8 @@ const wait = document.getElementById("wait");
 let frame = document.getElementById("sign");
 let current = null; // request being shown
 let ready = false;
+// Lets the background notice when this panel is closed.
+chrome.runtime.connect({ name: `panel:${tabId}` });
 
 chrome.runtime.onMessage.addListener((m) => {
   if (m?.type === "panel-request" && m.tabId === tabId) load();

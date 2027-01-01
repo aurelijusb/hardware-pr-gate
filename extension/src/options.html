@@ -22,6 +22,11 @@
   <div id="keys"><span class="muted">none</span></div>
   <button id="btn-register">Register a YubiKey…</button>
 
+  <h2>Signing</h2>
+  <label><input id="auto-sign" type="checkbox"> Ask for the hardware key right after the click on GitHub</label>
+  <div class="muted">When off, the side panel waits for a second click on “Approve &amp; sign”. Nothing is signed
+    without touching the key either way.</div>
+
   <h2>Move to another browser</h2>
   <div class="muted">The file holds public data only: the key entries above, in the same format as a
     repository's <code>trusted-keys.json</code>. Signing still needs the security key.</div>

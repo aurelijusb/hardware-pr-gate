@@ -28,7 +28,7 @@ def headers(frame_ancestors: list[str] | None = None, page: Path = PAGE) -> dict
     csp = (
         f"default-src 'none'; script-src {scripts}; style-src {styles}; img-src 'self'; "
         f"connect-src 'none'; frame-ancestors {' '.join(frame_ancestors) if frame_ancestors else chr(39) + 'none' + chr(39)}; "
-        "base-uri 'none'; form-action 'none'"
+        "base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types 'none'"
     )
     if 'rel="manifest"' in html:
         csp += "; manifest-src 'self'"
